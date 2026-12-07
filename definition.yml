@@ -1,0 +1,16 @@
+name: scenario-events
+display-name: Scenario Events
+author: Krarilotus
+version: 0.1.0
+type: module
+dependencies:
+  framework: ">=3.0.8"
+  map-extensions: "^1.2.3"
+meta:
+  version: 1.0.0
+game:
+- SHC==1.41
+- SHCE==1.41
+tags:
+- scenarios
+- maps

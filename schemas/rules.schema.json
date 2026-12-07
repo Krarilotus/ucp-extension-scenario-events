@@ -1,0 +1,979 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/Krarilotus/ucp-extension-scenario-events/schemas/rules.schema.json",
+  "title": "Scenario Events: win and lose rules",
+  "description": "The rules of a game: win names who win once its condition holds, lose who lose. A lose that holds wins over a win on the same day. Conditions are checked once a game day. A condition that can't be read is reported in the log and never holds.",
+  "type": "object",
+  "properties": {
+    "win": {
+      "$ref": "#/definitions/rule"
+    },
+    "lose": {
+      "$ref": "#/definitions/rule"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/definitions/condition"
+        },
+        "players": {
+          "description": "Who wins (win) or loses (lose); you when left out. For lose, every other player in the game wins.",
+          "$ref": "#/definitions/players"
+        }
+      },
+      "required": [
+        "when"
+      ],
+      "additionalProperties": false
+    },
+    "player": {
+      "oneOf": [
+        {
+          "description": "A colour (slot 1-8) or a role relative to you: you, enemies (not on your team), allies (on your team), everyone.",
+          "enum": [
+            "red",
+            "orange",
+            "yellow",
+            "blue",
+            "black",
+            "purple",
+            "lightblue",
+            "green",
+            "you",
+            "enemies",
+            "allies",
+            "everyone"
+          ]
+        },
+        {
+          "description": "The players of a team.",
+          "type": "object",
+          "properties": {
+            "team": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "team"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "players": {
+      "description": "Players in the game: one player, a role, a team or a list of them. A condition on several players holds when it holds for one of them.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/player"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/player"
+          }
+        }
+      ]
+    },
+    "conditions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/condition"
+      }
+    },
+    "condition": {
+      "description": "An object with one key, the condition's type.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "description": "Holds when every condition of the list holds.",
+              "$ref": "#/definitions/conditions"
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "description": "Holds when one condition of the list holds.",
+              "$ref": "#/definitions/conditions"
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "description": "Holds when the condition doesn't hold. A not over a part that can't be read never holds.",
+              "$ref": "#/definitions/condition"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Holds when at least at_least conditions of the list hold.",
+              "type": "object",
+              "properties": {
+                "at_least": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "of": {
+                  "$ref": "#/definitions/conditions"
+                }
+              },
+              "required": [
+                "at_least",
+                "of"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "goods_in_stock": {
+              "description": "Goods the player has in stock: a good, food (bread, cheese, meat, apples) or weapons (weapons and armour).",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                },
+                "good": {
+                  "enum": [
+                    "logs",
+                    "wood",
+                    "hops",
+                    "stone",
+                    "iron",
+                    "pitch",
+                    "wheat",
+                    "bread",
+                    "cheese",
+                    "meat",
+                    "apple",
+                    "ale",
+                    "gold",
+                    "flour",
+                    "bow",
+                    "crossbow",
+                    "spear",
+                    "pike",
+                    "mace",
+                    "sword",
+                    "leatherarmor",
+                    "ironarmor",
+                    "food",
+                    "weapons"
+                  ]
+                }
+              },
+              "required": [
+                "player",
+                "good"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "goods_in_stock"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "gold_income": {
+              "description": "The player's gold income: last month's taxes, or the market's.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                },
+                "source": {
+                  "enum": [
+                    "taxes",
+                    "market"
+                  ]
+                }
+              },
+              "required": [
+                "player",
+                "source"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "gold_income"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "population": {
+              "description": "The player's population.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "population"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "popularity": {
+              "description": "The player's popularity, as the game stores it.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "popularity"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fear_factor": {
+              "description": "The player's fear factor level.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "fear_factor"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "religion": {
+              "description": "The share of the player's people who are blessed, in percent.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "religion"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ale": {
+              "description": "The player's ale coverage, in percent.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "ale"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "taxes": {
+              "description": "The player's tax setting.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "taxes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rations": {
+              "description": "The player's ration setting.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "rations"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "troops": {
+              "description": "The player's troops of a type (any when left out: the whole army).",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                },
+                "type": {
+                  "enum": [
+                    "any",
+                    "archers",
+                    "crossbowmen",
+                    "spearmen",
+                    "pikemen",
+                    "macemen",
+                    "swordsmen",
+                    "knights",
+                    "laddermen",
+                    "engineers",
+                    "tunnelers",
+                    "arabian_archers",
+                    "slaves",
+                    "slingers",
+                    "assassins",
+                    "horse_archers",
+                    "arabian_swordsmen",
+                    "fire_throwers"
+                  ]
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "troops"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "troops_killed": {
+              "description": "Enemy troops the player has killed.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "troops_killed"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "troops_lost": {
+              "description": "Troops the player has lost.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "troops_lost"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "buildings": {
+              "description": "The player's buildings of a type: 1 when the player has one, 0 otherwise; inns are counted.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "at_least": {
+                  "description": "Holds at this value or above.",
+                  "type": "integer"
+                },
+                "at_most": {
+                  "description": "Holds at this value or below.",
+                  "type": "integer"
+                },
+                "type": {
+                  "enum": [
+                    "keep",
+                    "stockpile",
+                    "granary",
+                    "armoury",
+                    "barracks",
+                    "marketplace",
+                    "campground",
+                    "engineers_guild",
+                    "tunnelers_guild",
+                    "mercenary_post",
+                    "oil_smelter",
+                    "inns"
+                  ]
+                }
+              },
+              "required": [
+                "player",
+                "type"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "at_least"
+                  ]
+                },
+                {
+                  "required": [
+                    "at_most"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "buildings"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "lord_alive": {
+              "description": "The player's lord is alive.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "lord_alive"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "player_in_game": {
+              "description": "The player's lord is alive and the player still has a keep.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "player_in_game"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "lord_killed_by": {
+              "description": "The player's lord was killed by one of the killer players.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "killer": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "required": [
+                "player",
+                "killer"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "lord_killed_by"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "team": {
+              "description": "The player is on this team.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                },
+                "team": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "player",
+                "team"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "team"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "allies_alive": {
+              "description": "Another player on the player's team still has a living lord.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "allies_alive"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "date": {
+              "description": "Holds from this date on.",
+              "type": "object",
+              "properties": {
+                "year": {
+                  "type": "integer"
+                },
+                "month": {
+                  "description": "1-12, 1 when left out.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 12
+                }
+              },
+              "required": [
+                "year"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "before": {
+              "description": "Holds before this date.",
+              "type": "object",
+              "properties": {
+                "year": {
+                  "type": "integer"
+                },
+                "month": {
+                  "description": "1-12, 1 when left out.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 12
+                }
+              },
+              "required": [
+                "year"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "before"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "months_passed": {
+              "description": "Holds once this many months have passed since the game's first day.",
+              "type": "object",
+              "properties": {
+                "months": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "months"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "months_passed"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

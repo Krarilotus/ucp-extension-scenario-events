@@ -1,0 +1,74 @@
+local game = require("scenarioevents.game")
+local players = require("scenarioevents.players")
+local session = require("scenarioevents.session")
+
+---Runs `install`; on failure logs an ERROR naming `feature` and returns false.
+local function apply(feature, install, ...)
+  local ok, err = pcall(install, ...)
+  if not ok then
+    log(ERROR, feature .. " is off.")
+    log(WARNING, tostring(err))
+  end
+  return ok
+end
+
+local function enable()
+  local bindings
+  if not apply("Scenario conditions", function()
+    bindings = game.bindTick()
+    game.checkPlayers(bindings)
+  end) then
+    return
+  end
+  local flags = {
+    active = core.allocate(1, true),
+    ended = core.allocate(1, true),
+    words = core.allocate(2 * players.MAX, true),
+  }
+  players.bind(bindings)
+  local winnersBound = apply("Custom win and lose", game.bindWinners, bindings)
+  bindings.winnersInstalled = winnersBound and apply("Custom win and lose in skirmish",
+    game.installWinners, bindings, flags.ended, flags.words)
+  bindings.endStateInstalled = winnersBound and apply("Custom win and lose in scenarios",
+    game.installEndState, bindings, flags.ended, flags.words)
+  if bindings.endStateInstalled then
+    apply("Mission finished screen for custom wins on economic maps", function()
+      game.bindQuitDialog(bindings)
+      game.installQuitDialog(bindings, flags.ended)
+    end)
+  end
+  session.bind(bindings, flags)
+  apply("Scenario conditions", function()
+    modules["map-extensions"]:registerSection("scenario-events", session.section)
+    local daily = utils.createLuaFunctionWrapper(function(registers)
+      session.daily()
+      return registers
+    end)
+    game.installTick(bindings, flags.active, daily)
+  end)
+end
+
+return {
+  enable = function(self, config)
+    enable()
+  end,
+  disable = function(self, config) end,
+  ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose }) of the
+  ---game that is starting, or nil. It is asked once, on the first day of a game started from a map;
+  ---`kind` is "scenario" for a single-player scenario and "skirmish" for a skirmish.
+  registerMissionRules = function(self, provider)
+    if type(provider) ~= "function" then error("registerMissionRules: a function is needed", 2) end
+    session.setProvider(provider)
+  end,
+  ---Players 1-8 now: `lords` those whose lord is alive, `players` those who also still have their
+  ---keep; nil when the players can't be read.
+  playerFacts = function(self)
+    return players.bound() and players.facts() or nil
+  end,
+  ---The number of living lords, or nil when the players can't be read.
+  livingLords = function(self)
+    return players.bound() and players.livingLords() or nil
+  end,
+}, {
+  proxy = { ignored = { "playerFacts" } },
+}

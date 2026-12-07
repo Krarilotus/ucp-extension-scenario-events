@@ -1,0 +1,5 @@
+# Scenario Events
+
+Win and lose rules for skirmish and scenario games. An extension gives a game its rules: who wins or loses once a condition holds, such as goods in stock, population, troops, buildings, living lords or a date. The game then ends through its own end screens, and economic or build-only maps can be won.
+
+The rules are kept in saves and replays. Maps and saves still open without this module; their rules are then not active.
