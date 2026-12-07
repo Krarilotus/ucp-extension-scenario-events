@@ -5,7 +5,8 @@
 -- play before the first day keeps the provider's answer, which that day then commits.
 --
 -- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector,
--- "months": n } }, "events": [ event ] },
+-- "months": n } }, "events": [ event ],
+-- "pillage": pillage rule },
 -- each rule { "when": condition, "players": selector }. `players` of a win are those who win, of a
 -- lose those who lose (default "you"). When a rule holds, the game ends through the game's own end:
 -- a lose that holds wins over a win on the same day. `map_events` true or an object runs the map's
@@ -20,9 +21,12 @@
 -- { name: { "players": selector } } acts for them under for_each, otherwise for you. An action with
 -- a lasting effect gives its players that effect for `lasts` months (or the action's own length):
 -- it ends on the first day of the month `lasts` months after the visit.
+--
+-- `pillage` pays players for the enemy structures they destroy (pillage.lua).
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
+local pillage = require("scenarioevents.pillage")
 local players = require("scenarioevents.players")
 
 local session = {}
@@ -45,7 +49,7 @@ local provider = nil
 local gateInstalled = false -- the map's events can be let into a skirmish
 local state = nil   -- { version, decided, pending, rules, start, ended, fair = { since, slots },
                     -- fairSeen, events = { [id] = { [slot or WORLD] = { visits, due, done } } },
-                    -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } } }
+                    -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } }, carry }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
 local reported = {}
@@ -253,6 +257,14 @@ local function compileRules(rules)
   return (result.win or result.lose or result.fair or result.events) and result or nil
 end
 
+---Sets the pillage rule of `rules`, with the carry `saved` of a loaded save.
+local function setPillage(rules, saved)
+  local rule = type(rules) == "table" and rules.pillage or nil
+  state.carry = pillage.set(rule, saved, function(where, problem)
+    reportOnce(string.format("%s: %s; ignored", where, problem))
+  end)
+end
+
 local function setActive(on)
   core.writeByte(flags.active, on and 1 or 0)
 end
@@ -327,6 +339,7 @@ function session.reset()
   setActive(true)
   setAsking(true)
   setEvents(nil)
+  setPillage(nil)
 end
 
 ---A loaded save's state (decoded state.json), or nil for none.
@@ -360,6 +373,7 @@ function session.restore(saved)
   setActive(not state.decided or (compiled ~= nil and not state.ended))
   setAsking(not state.decided)
   setEvents(state.decided and state.rules or nil)
+  setPillage(state.decided and state.rules or nil, saved.carry)
 end
 
 ---The provider's rules for a game of `syncMode`, or nil; false when the provider failed.
@@ -413,6 +427,7 @@ local function decide(syncMode)
   compiled = compileRules(state.rules)
   setAsking(false)
   setEvents(state.rules)
+  setPillage(state.rules)
 end
 
 ---Ends the game with `winners` (slots) winning, through the game's own end of `syncMode`.

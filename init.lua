@@ -1,4 +1,5 @@
 local game = require("scenarioevents.game")
+local pillage = require("scenarioevents.pillage")
 local players = require("scenarioevents.players")
 local session = require("scenarioevents.session")
 
@@ -29,6 +30,7 @@ local function enable(config)
     words = core.allocate(2 * players.MAX, true),
     fairKept = core.allocate(4 * players.MAX, true),
     fairSeen = core.allocate(1, true),
+    pillage = core.allocate(1, true),
   }
   players.bind(bindings)
   bindings.fairInstalled = apply("Lasting Traveling Fair", function()
@@ -49,6 +51,15 @@ local function enable(config)
   local gateBound = apply("Scenario events in skirmish", game.bindGate, bindings)
   local gate = gateBound and config.skirmish_events ~= false and bindings.winnersInstalled
     and apply("Scenario events in skirmish", game.installGate, bindings, flags.events, flags.opened)
+  if apply("Pillage", function()
+    game.bindPillage(bindings)
+    game.installPillage(bindings, flags.pillage, {
+      building = utils.createLuaFunctionWrapper(pillage.building),
+      wall = utils.createLuaFunctionWrapper(pillage.wall),
+    })
+  end) then
+    pillage.bind(bindings, flags.pillage)
+  end
   session.bind(bindings, flags, gate)
   apply("Scenario conditions", function()
     modules["map-extensions"]:registerSection("scenario-events", session.section)
@@ -70,7 +81,7 @@ return {
   end,
   disable = function(self, config) end,
   ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose, map_events,
-  ---events }) of the game that is starting, or nil. It is asked on the first day of a game started
+  ---events, pillage }) of the game that is starting, or nil. It is asked on the first day of a game started
   ---from a map, and by a save before that day; `kind` is "scenario" for a single-player scenario and
   ---"skirmish" for a skirmish. It must not change the game.
   registerMissionRules = function(self, provider)

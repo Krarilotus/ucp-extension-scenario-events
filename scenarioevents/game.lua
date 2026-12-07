@@ -73,6 +73,59 @@ local FAIR_RESET_SIZE = 6
 -- while the field is not 0.
 local FAIR_READ = "8B 84 3E I(? ? ? ?) F7 D8 1B C0 25 ? ? ? ? 03 C8 3B C2 89 0B 89 84 3E ? ? ? ?"
 
+-- The map's two damage routines, a hit on one tile and the hits around it. Their heads turn a
+-- negative attacking slot positive in its stack argument (`attacker` in their bodies). Each `at`
+-- entry is an offset from the head and the code there:
+--   owner: a wall tile's owner, "(byte [tile + map + owner] & 7) + 1";
+--   wall: a wall tile whose height has reached its base is removed, "push tile / mov ecx, ... /
+--     call";
+--   slots: "mov ebx, [esp + attacker]" on every path to `building`;
+--   building: "test ax, ax / jg alive" on the building's new hit points, falling through to its
+--     destruction; esi is its record offset (id * record size), and the owner field is captured.
+-- The direct routine also hands the building state to the removal of a gatehouse's drawbridge.
+local DAMAGE = {
+  {
+    head = "83 EC 0C 53 55 56 8B 74 24 30 33 ED 33 D2 3B F5 57 8B F9 89 6C 24 14 89 6C 24 10"
+      .. " 89 54 24 18 7D ? F7 DE 83 3C B5 ? ? ? ? FF 89 74 24 34",
+    attacker = 0x34, tile = "ebx", map = "edi",
+    owner = { 0x71, "0F B6 8C 3B I(? ? ? ?) 83 E1 07 83 C1 01" },
+    wall = { 0x1DB, "53 B9 ? ? ? ? E8 ? ? ? ? 81 A4 9F 60 51 16 00 FF F4 BE FF" },
+    slots = { { 0x3EB, "8B 5C 24 34" }, { 0x3FE, "8B 5C 24 34 8B 44 24 3C 85 C0 74 36" } },
+    building = { 0x447, "66 85 C0 0F 8F I(? ? ? ?) 0F BF 86 I(? ? ? ?)" },
+    state = { 0x35D, "53 B9 I(? ? ? ?) E8" },
+  },
+  {
+    head = "83 EC 20 8B 44 24 24 53 55 89 44 24 20 8B 44 24 3C 85 C0 8B E9 8B 4C 24 34 56 57"
+      .. " 89 4C 24 24 C7 44 24 14 00 00 00 00 7D ? F7 D8 83 3C 85 ? ? ? ? FF 89 44 24 44",
+    attacker = 0x44, tile = "esi", map = "ebp",
+    owner = { 0xA9, "0F B6 84 2E I(? ? ? ?) 8B 54 24 44 83 E0 07" },
+    wall = { 0x17B, "56 B9 ? ? ? ? E8 ? ? ? ? 81 A4 B5 60 51 16 00 FF F4 BE FF" },
+    slots = { { 0x2A5, "8B 5C 24 44 74 40" } },
+    building = { 0x2EB, "66 85 C0 0F 8F I(? ? ? ?) 83 FA 4F 74 ? 83 FA 55 7E ? 83 FA 59 7E ?"
+      .. " 0F BF 86 I(? ? ? ?)" },
+  },
+}
+local WALL_SIZE = 6
+local BUILDING_SIZE = 9
+-- Building record fields, from the owner field
+game.BUILDING_TYPE = -4
+-- The building state's records start 0x14 into it; the owner is at 0xD6 of a record.
+local STATE_TO_OWNER = 0x14 + 0xD6
+
+-- The construction charge reads a building type's cost row of five ints: "eax = type * 10 / mov
+-- edx, [eax*2 + stone] / mov ecx, [eax*2 + wood] / mov ebx, [eax*2 + iron] / eax = type * 20 / ...
+-- / mov edx, [eax + pitch] / mov eax, [eax + gold]".
+local COSTS = "8D 04 B6 03 C0 8B 94 00 I(? ? ? ?) 8B 8C 00 I(? ? ? ?) 8B 9C 00 I(? ? ? ?) 03 C0 83 3D"
+  .. " ? ? ? ? 06 89 54 24 1C 8B 90 I(? ? ? ?) 8B 80 I(? ? ? ?)"
+game.COST_ROW = 20
+
+-- processResourceGain(slot, resource, amount), a thiscall on the building state: gold is added to
+-- the player's goods array, other goods only into a store with room (0 when refused).
+local GAIN = "83 EC 0C 53 55 8B 6C 24 18 56 8B 74 24 20 57 56 8B D9 55 89 5C 24 18 E8 ? ? ? ? 8B 7C 24 28"
+  .. " 3B C7 0F 8C ? ? ? ? 85 FF 7E ? 56 8B CB E8 ? ? ? ? 83 F8 28 89 44 24 28 75 ? 69 ED 7D 0E 00 00"
+  .. " 03 EE 01 3C AD I(? ? ? ?)"
+local GOODS = 0x4D0 -- PlayerData's goods array
+
 local function plain(aob)
   return (aob:gsub("I%(", ""):gsub("%)", ""))
 end
@@ -322,6 +375,78 @@ function game.installQuitDialog(b, ended)
     jge near quit
   done:
   ]], { ended = ended, mapKind = core.readInteger(b.quitDialog + 2), quit = b.quitDialogTarget }) })
+end
+
+---The damage routines' destructions, the cost table and the resource gain, as `b.pillage`; an error
+---when one is not found or they don't agree with each other and with `b`.
+function game.bindPillage(b)
+  local p = { sites = {} }
+  for _, routine in ipairs(DAMAGE) do
+    local head = core.AOBScan(plain(routine.head))
+    local wallOwner = at(head + routine.owner[1], routine.owner[2])
+    at(head + routine.wall[1], routine.wall[2])
+    for _, slot in ipairs(routine.slots) do
+      at(head + slot[1], slot[2])
+    end
+    local site = head + routine.building[1]
+    local jump, owner = at(site, routine.building[2])
+    if (p.wallOwner and wallOwner ~= p.wallOwner) or (p.owner and owner ~= p.owner) then
+      error("the damage routines don't read the same owners", 0)
+    end
+    p.wallOwner, p.owner = wallOwner, owner
+    if routine.state then
+      p.state = at(head + routine.state[1], routine.state[2])
+    end
+    p.sites[#p.sites + 1] = { routine = routine, wall = head + routine.wall[1], building = site,
+      alive = (site + BUILDING_SIZE + jump) & 0xFFFFFFFF }
+  end
+  if p.state + STATE_TO_OWNER ~= p.owner then
+    error("the damage routines' buildings are not the building state's records", 0)
+  end
+  local _, stone, wood, iron, pitch, gold = extract(COSTS)
+  if stone ~= wood + 4 or iron ~= wood + 8 or pitch ~= wood + 12 or gold ~= wood + 16 then
+    error("the cost table is not five ints per type", 0)
+  end
+  p.costs = wood
+  local gain, goods = extract(GAIN)
+  if goods ~= b.players + GOODS then
+    error("the resource gain doesn't use the players' goods", 0)
+  end
+  p.gain = core.exposeCode(gain, 4, CallingConvention.THISCALL)
+  b.pillage = p
+end
+
+---While the byte `active` is set, calls `routines.building` as a building is destroyed (ebx the
+---attacking slot, esi its record offset), and `routines.wall` as a wall tile is (eax its owner, edx
+---the attacking slot). The routines keep every register.
+function game.installPillage(b, active, routines)
+  local p = b.pillage
+  for _, site in ipairs(p.sites) do
+    local r = site.routine
+    core.insertCode(site.wall, WALL_SIZE, { core.AssemblyLambda(string.format([[
+    cmp byte [active], 0
+    je near done
+    push eax
+    push edx
+    movzx eax, byte [%s + %s + wallOwner]
+    and eax, 7
+    inc eax
+    mov edx, dword [esp + attacker + 8]
+    call near wall
+    pop edx
+    pop eax
+  done:
+    ]], r.tile, r.map), { active = active, wallOwner = p.wallOwner, attacker = r.attacker,
+      wall = routines.wall }) }, nil, "after")
+    core.insertCode(site.building, BUILDING_SIZE, { core.AssemblyLambda([[
+    test ax, ax
+    jg near alive
+    cmp byte [active], 0
+    je near done
+    call near building
+  done:
+    ]], { active = active, alive = site.alive, building = routines.building }) })
+  end
 end
 
 return game

@@ -8,6 +8,8 @@ When a rule holds, the game ends through its own end: the skirmish end screen, o
 
 With `"map_events": true` in its rules, a skirmish runs the map's own events, the ones made in the map editor, as a scenario does. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. `"map_events": { "fair": { "players": "everyone", "months": 600 } }` runs them too, and from the day a Traveling Fair's performers arrive gives the players named the Fair's popularity for that many months, or for the rest of the game without `months`. The option "Scenario events in skirmish" switches this off for every game.
 
+With `pillage` in its rules, a player who destroys a listed structure of an enemy receives a share of its build cost, part by part: `{ "percent": 50, "structures": ["walls", "granary", "round_tower"], "players": "you" }`. Gold always arrives; wood, stone, iron and pitch arrive only in a store with room. A wall tile counts as half a stone. A demolition, a cede and the buildings of a lost lord pay nothing. Pillage works in single player.
+
 ```json
 {
   "win": { "when": { "goods_in_stock": { "player": "you", "good": "food", "at_least": 500 } } },

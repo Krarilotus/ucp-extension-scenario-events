@@ -67,7 +67,7 @@ function players.livingLords()
 end
 
 ---`slot` and `other` are on one team (team 0 is no team).
-local function allied(slot, other)
+function players.allied(slot, other)
   local team = players.team(slot)
   return team ~= 0 and team == players.team(other)
 end
@@ -86,9 +86,9 @@ local function member(part, slot, you, them)
   elseif part == "you" then
     return slot == you
   elseif part == "allies" then
-    return slot ~= you and allied(slot, you)
+    return slot ~= you and players.allied(slot, you)
   end
-  return slot ~= you and not allied(slot, you) -- enemies
+  return slot ~= you and not players.allied(slot, you) -- enemies
 end
 
 ---A function(you, them) giving the slots a selector names in ascending order, among the players in

@@ -54,6 +54,85 @@
       "items": {
         "$ref": "#/definitions/event"
       }
+    },
+    "pillage": {
+      "description": "When a unit, engine or fire of one player destroys a listed structure of an enemy player (not on the same team), that player receives percent % of its build cost, part by part: gold always, wood, stone, iron and pitch only into a store with room; the rest is lost. Buildings cost what the game's cost table says; a wall tile costs half a stone. Fractions are carried over. A demolition, a cede and the buildings of a lost lord pay nothing. Single player only.",
+      "type": "object",
+      "properties": {
+        "percent": {
+          "description": "The share of the build cost, 50 when left out.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "structures": {
+          "description": "The structures that pay: building names, and walls for wall tiles.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "walls",
+              "hovel",
+              "woodcutters_hut",
+              "iron_mine",
+              "pitch_rig",
+              "hunters_post",
+              "mercenary_post",
+              "barracks",
+              "stockpile",
+              "armory",
+              "fletchers_workshop",
+              "blacksmiths_workshop",
+              "poleturners_workshop",
+              "armorers_workshop",
+              "tanners_workshop",
+              "bakery",
+              "brewery",
+              "granary",
+              "quarry",
+              "inn",
+              "apothecary",
+              "engineers_guild",
+              "tunnelers_guild",
+              "marketplace",
+              "well",
+              "oil_smelter",
+              "wheat_farm",
+              "hops_farm",
+              "apple_orchard",
+              "dairy_farm",
+              "mill",
+              "stables",
+              "chapel",
+              "church",
+              "cathedral",
+              "large_stone_gatehouse",
+              "small_stone_gatehouse",
+              "small_wooden_gatehouse",
+              "drawbridge",
+              "killing_pits",
+              "pitch_ditch",
+              "water_pot",
+              "lookout_tower",
+              "perimeter_turret",
+              "defense_turret",
+              "square_tower",
+              "round_tower",
+              "caged_war_dogs",
+              "good_things",
+              "bad_things"
+            ]
+          }
+        },
+        "players": {
+          "description": "Who can receive pillage; you when left out.",
+          "$ref": "#/definitions/players"
+        }
+      },
+      "required": [
+        "structures"
+      ],
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,
