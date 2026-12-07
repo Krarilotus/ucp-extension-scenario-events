@@ -3,11 +3,12 @@
 -- "skirmish"); the answer is kept in the game's saves (state.json in this
 -- module's section of the save), so a loaded save and a replay keep their rules.
 --
--- Rules: { "win": rule, "lose": rule, "map_events": boolean }, each rule { "when": condition,
--- "players": selector }. `players` of a win are those who win, of a lose those who lose (default
--- "you"). When a rule holds, the game ends through the game's own end: a lose that holds wins over
--- a win on the same day. `map_events` true runs the map's own events in a skirmish; their Win and
--- Lose end it for you, and a loss on the same day wins over any win.
+-- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector } } },
+-- each rule { "when": condition, "players": selector }. `players` of a win are those who win, of a
+-- lose those who lose (default "you"). When a rule holds, the game ends through the game's own end:
+-- a lose that holds wins over a win on the same day. `map_events` true or an object runs the map's
+-- own events in a skirmish; their Win and Lose end it for you, and a loss on the same day wins over
+-- any win. With `fair`, the players it names get your Traveling Fair's popularity once you have it.
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
@@ -62,13 +63,44 @@ local function compileRule(rule, name)
   return { test = conditions.compile(rule.when, name .. ".when", report), players = selector }
 end
 
+---The selector of `map_events.fair.players`, or nil.
+local function compileFair(events)
+  if type(events) ~= "table" then return nil end
+  for key in pairs(events) do
+    if key ~= "fair" then
+      reportOnce(string.format("map_events.%s is not a map events field; ignored", tostring(key)))
+    end
+  end
+  local fair = events.fair
+  if fair == nil then return nil end
+  if type(fair) ~= "table" then
+    reportOnce("map_events.fair: an object with players is needed; ignored")
+    return nil
+  end
+  for key in pairs(fair) do
+    if key ~= "players" then
+      reportOnce(string.format("map_events.fair.%s is not a fair field; ignored", tostring(key)))
+    end
+  end
+  local selector, reason = players.selector(fair.players)
+  if selector == nil then
+    reportOnce("map_events.fair.players: " .. reason .. "; ignored")
+  elseif not b.fairBound then
+    reportOnce("map_events.fair: the Traveling Fair for other players is off")
+    return nil
+  end
+  return selector
+end
+
 local function compileRules(rules)
   if type(rules) ~= "table" then return nil end
-  if rules.map_events ~= nil and type(rules.map_events) ~= "boolean" then
-    reportOnce("map_events is not true or false; the map's events don't run in skirmish")
+  local events = rules.map_events
+  if events ~= nil and type(events) ~= "boolean" and type(events) ~= "table" then
+    reportOnce("map_events is not true, false or an object; the map's events don't run in skirmish")
   end
-  local result = { win = compileRule(rules.win, "win"), lose = compileRule(rules.lose, "lose") }
-  return (result.win or result.lose) and result or nil
+  local result = { win = compileRule(rules.win, "win"), lose = compileRule(rules.lose, "lose"),
+    fair = compileFair(events) }
+  return (result.win or result.lose or result.fair) and result or nil
 end
 
 local function setActive(on)
@@ -81,7 +113,8 @@ end
 
 ---Lets the map's own events run in this skirmish when `rules` ask for them.
 local function setEvents(rules)
-  local on = gateInstalled and type(rules) == "table" and rules.map_events == true
+  local events = type(rules) == "table" and rules.map_events
+  local on = gateInstalled and (events == true or type(events) == "table")
   core.writeByte(flags.events, on and 1 or 0)
 end
 
@@ -199,6 +232,12 @@ local function check(native)
       placed = placed or players.inGame(slot)
     end
     if not placed and native == nil then return end
+  end
+  local fair = placed and compiled and compiled.fair
+  if fair and players.read(you, game.FAIR) ~= 0 then
+    for _, slot in ipairs(fair(you)) do
+      players.write(slot, game.FAIR, 1)
+    end
   end
   local ctx = { you = you, months = currentMonths(), start = state.start or currentMonths() }
   local lose = placed and compiled and compiled.lose

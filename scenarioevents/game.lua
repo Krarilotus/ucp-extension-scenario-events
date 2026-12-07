@@ -10,6 +10,7 @@ game.END_STATE = 0x2244   -- 0 playing, 1 won, 2 lost
 game.LORD_ID = 0x21F8
 game.LORD_KILLED_BY = 0x2210
 game.CAMPGROUND_ID = 0x1D4
+game.FAIR = 0x2228        -- a Fair's performers set it for their owner; the game never clears it
 -- MapAndTimeState fields, from its startOfDay
 local START_OF_DAY = 0x364
 game.MONTH = 0x328         -- 0-11
@@ -58,6 +59,11 @@ local GATE_SIZE = 12
 -- lost / cmp [ecx + lord], 0 / jg playing", fields of slot 0.
 local PLAYERS = "69 C9 I(? ? ? ?) 83 B9 I(? ? ? ?) 00 7E 09 83 B9 I(? ? ? ?) 00 7F 0C"
 
+-- A juggler's update: "movsx eax, [unit + owner] / imul eax, eax, player size / mov ecx, 1 / ... /
+-- mov [eax + fair], ecx": its owner gets the Fair's popularity.
+local FAIR_WRITE = "0F BF 86 ? ? ? ? 69 C0 F4 39 00 00 B9 01 00 00 00 01 88 ? ? ? ? 33 DB 66 89 9E"
+  .. " ? ? ? ? 66 01 8E ? ? ? ? 57 0F B7 BE ? ? ? ? 66 3B FB 89 88 I(? ? ? ?)"
+
 local function plain(aob)
   return (aob:gsub("I%(", ""):gsub("%)", ""))
 end
@@ -105,6 +111,14 @@ function game.checkPlayers(b)
   if size ~= game.PLAYER_SIZE or campground ~= b.players + game.CAMPGROUND_ID
       or lord ~= b.players + game.LORD_ID then
     error("the players' records are not where the defeat check reads them", 0)
+  end
+end
+
+---The Fair's field, checked against the juggler's write; an error when they differ.
+function game.checkFair(b)
+  local _, field = extract(FAIR_WRITE)
+  if field ~= b.players + game.FAIR then
+    error("the Fair's performers don't set the field of the players' records", 0)
   end
 end
 

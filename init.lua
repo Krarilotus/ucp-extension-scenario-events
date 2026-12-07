@@ -29,6 +29,7 @@ local function enable(config)
     words = core.allocate(2 * players.MAX, true),
   }
   players.bind(bindings)
+  bindings.fairBound = apply("Traveling Fair for other players", game.checkFair, bindings)
   local winnersBound = apply("Custom win and lose", game.bindWinners, bindings)
   bindings.winnersInstalled = winnersBound and apply("Custom win and lose in skirmish",
     game.installWinners, bindings, flags.ended, flags.words)

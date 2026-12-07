@@ -12,8 +12,31 @@
       "$ref": "#/definitions/rule"
     },
     "map_events": {
-      "description": "true: the map's own events (made in the map editor) run in a skirmish, from the date they are due. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. Left out or false: they don't run in a skirmish. A single-player scenario always runs them.",
-      "type": "boolean"
+      "description": "true or an object: the map's own events (made in the map editor) run in a skirmish, from the date they are due. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. Left out or false: they don't run in a skirmish. A single-player scenario always runs them.",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fair": {
+              "description": "Once your Traveling Fair gives you its popularity, the players named get it too. The game keeps it for the rest of the game.",
+              "type": "object",
+              "properties": {
+                "players": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "required": [
+                "players"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "additionalProperties": false,
