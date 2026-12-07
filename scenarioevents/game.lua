@@ -47,6 +47,13 @@ local WINNER_SIZE = 8
 local QUIT_DIALOG = "39 35 ? ? ? ? 7D 0F 57 6A 1D"
 local QUIT_DIALOG_SIZE = 8
 
+-- In scenarioEvents' head: "cmp [syncMode], edi / mov ebx, ecx / ... / je events / cmp [gameMode],
+-- edi / jne return": outside a single-player scenario only the historical campaign goes on.
+local GATE = "39 3D I(? ? ? ?) 8B D9 89 5C 24 1C 89 7C 24 24 89 44 24 60 89 74 24 38 74 1A"
+  .. " 39 3D I(? ? ? ?) 0F 85 I(? ? ? ?)"
+local GATE_TEST = 0x1A
+local GATE_SIZE = 12
+
 -- The single-player defeat check: "imul ecx, ecx, player size / cmp [ecx + campground], 0 / jle
 -- lost / cmp [ecx + lord], 0 / jg playing", fields of slot 0.
 local PLAYERS = "69 C9 I(? ? ? ?) 83 B9 I(? ? ? ?) 00 7E 09 83 B9 I(? ? ? ?) 00 7F 0C"
@@ -121,28 +128,97 @@ function game.bindQuitDialog(b)
   b.quitDialogTarget = site + QUIT_DIALOG_SIZE + core.readByte(site + 7)
 end
 
----Calls `daily` (a routine that keeps every register) at the start of a game day while the byte
----`active` is set and the sync mode is 0 (before the scenario events) or 99 (after them).
-function game.installTick(b, active, daily)
+---scenarioEvents' gate; an error when not found or not reading the sync mode of `b`.
+function game.bindGate(b)
+  local site, syncMode, gameMode, jump = extract(GATE)
+  if syncMode ~= b.syncMode then
+    error("scenarioEvents' gate doesn't read the sync mode of the game tick", 0)
+  end
+  local test = site + GATE_TEST
+  b.gameMode = gameMode
+  b.gate = test
+  b.gateOpen = test + core.readByte(test - 1)
+  b.gateClosed = (test + GATE_SIZE + jump) & 0xFFFFFFFF
+end
+
+---While the byte `events` is set, scenarioEvents runs the map's events in sync mode 99 and game
+---mode 2 or 3 as long as the local player's end state is 0, and stores the address of that end
+---state at `opened`.
+function game.installGate(b, events, opened)
+  core.insertCode(b.gate, GATE_SIZE, { core.AssemblyLambda([[
+    cmp byte [events], 0
+    je near native
+    cmp dword [syncMode], 99
+    jne near native
+    cmp dword [gameMode], 2
+    je near playing
+    cmp dword [gameMode], 3
+    jne near native
+  playing:
+    push edx
+    mov edx, dword [localSlot]
+    imul edx, edx, playerSize
+    add edx, endState
+    cmp dword [edx], 0
+    jne near busy
+    mov dword [opened], edx
+    pop edx
+    jmp near open
+  busy:
+    pop edx
+  native:
+    cmp dword [gameMode], edi
+    jne near closed
+  ]], { events = events, opened = opened, syncMode = b.syncMode, gameMode = b.gameMode,
+    localSlot = b.localSlot, playerSize = game.PLAYER_SIZE, endState = b.players + game.END_STATE,
+    open = b.gateOpen, closed = b.gateClosed }) })
+end
+
+---At the start of a game day, calls `routines.daily` while the byte `flags.active` is set, in sync
+---mode 0 before the scenario events and in sync mode 99 after them. In sync mode 99 it first calls
+---`routines.ask` while the byte `flags.asking` is set, and after the scenario events, in any tick,
+---calls `routines.ended` instead of `daily` when the end state at the dword `flags.opened` (set by
+---the gate) is no longer 0. The routines keep every register.
+function game.installTick(b, flags, routines)
   core.insertCode(b.call, 5, { core.AssemblyLambda([[
+    cmp dword [syncMode], 0
+    je near scenario
+    cmp dword [syncMode], 99
+    jne near native
+    cmp byte [asking], 0
+    je near skirmish
+    cmp dword [startOfDay], 0
+    je near skirmish
+    call near ask
+  skirmish:
+    mov dword [opened], 0
+    call near events
+    mov eax, dword [opened]
+    test eax, eax
+    je near rules
+    cmp dword [eax], 0
+    je near rules
+    call near ended
+    jmp near done
+  rules:
+    cmp byte [active], 0
+    je near done
+    cmp dword [startOfDay], 0
+    je near done
+    call near daily
+    jmp near done
+  scenario:
     cmp byte [active], 0
     je near native
     cmp dword [startOfDay], 0
     je near native
-    cmp dword [syncMode], 0
-    je near before
-    cmp dword [syncMode], 99
-    jne near native
-    call near events
-    call near daily
-    jmp near done
-  before:
     call near daily
   native:
     call near events
   done:
-  ]], { active = active, startOfDay = b.startOfDay, syncMode = b.syncMode, events = b.events,
-    daily = daily }) })
+  ]], { active = flags.active, asking = flags.asking, opened = flags.opened,
+    startOfDay = b.startOfDay, syncMode = b.syncMode, events = b.events,
+    daily = routines.daily, ask = routines.ask, ended = routines.ended }) })
 end
 
 ---While the byte `ended` is set, skirmishEnd writes the 8 winner words at `words` (slots 1-8).

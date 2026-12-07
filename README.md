@@ -6,6 +6,8 @@ An extension gives a game its rules when it starts. A rule names who wins or who
 
 When a rule holds, the game ends through its own end: the skirmish end screen, or a scenario's mission finished or game lost screen. Economic and build-only maps can be won this way.
 
+With `"map_events": true` in its rules, a skirmish runs the map's own events, the ones made in the map editor, as a scenario does. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. The option "Scenario events in skirmish" switches this off for every game.
+
 ```json
 {
   "win": { "when": { "goods_in_stock": { "player": "you", "good": "food", "at_least": 500 } } },

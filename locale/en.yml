@@ -1,2 +1,6 @@
 tags.scenarios: Scenarios
 tags.maps: Maps
+category: 'Scenario Events'
+group: 'Scenario events in skirmish'
+group_descr: 'Missions that ask for it run their map''s own events in skirmish. Off: map events never run in skirmish.'
+skirmish_events: 'Scenario events in skirmish'

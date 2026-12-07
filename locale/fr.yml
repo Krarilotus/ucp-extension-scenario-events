@@ -1,2 +1,6 @@
 tags.scenarios: Scénarios
 tags.maps: Cartes
+category: 'Événements de scénario'
+group: 'Événements de scénario en escarmouche'
+group_descr: 'Les missions qui le demandent jouent les événements de leur carte en escarmouche. Désactivé : jamais en escarmouche.'
+skirmish_events: 'Événements de scénario en escarmouche'

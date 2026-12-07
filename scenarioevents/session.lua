@@ -3,9 +3,11 @@
 -- "skirmish"); the answer is kept in the game's saves (state.json in this
 -- module's section of the save), so a loaded save and a replay keep their rules.
 --
--- Rules: { "win": rule, "lose": rule }, each { "when": condition, "players": selector }. `players`
--- of a win are those who win, of a lose those who lose (default "you"). When a rule holds, the game
--- ends through the game's own end: a lose that holds wins over a win on the same day.
+-- Rules: { "win": rule, "lose": rule, "map_events": boolean }, each rule { "when": condition,
+-- "players": selector }. `players` of a win are those who win, of a lose those who lose (default
+-- "you"). When a rule holds, the game ends through the game's own end: a lose that holds wins over
+-- a win on the same day. `map_events` true runs the map's own events in a skirmish; their Win and
+-- Lose end it for you, and a loss on the same day wins over any win.
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
@@ -19,8 +21,9 @@ local SYNC_SINGLE_PLAYER = 0
 local SYNC_SKIRMISH = 99
 
 local b = nil       -- game bindings
-local flags = nil   -- { active, ended, words }: the bytes and winner words the game code reads
+local flags = nil   -- { active, asking, events, opened, ended, words }: what the game code reads
 local provider = nil
+local gateInstalled = false -- the map's events can be let into a skirmish
 local state = nil   -- { version, decided, rules, start, ended }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
@@ -61,12 +64,25 @@ end
 
 local function compileRules(rules)
   if type(rules) ~= "table" then return nil end
+  if rules.map_events ~= nil and type(rules.map_events) ~= "boolean" then
+    reportOnce("map_events is not true or false; the map's events don't run in skirmish")
+  end
   local result = { win = compileRule(rules.win, "win"), lose = compileRule(rules.lose, "lose") }
   return (result.win or result.lose) and result or nil
 end
 
 local function setActive(on)
   core.writeByte(flags.active, on and 1 or 0)
+end
+
+local function setAsking(on)
+  core.writeByte(flags.asking, on and 1 or 0)
+end
+
+---Lets the map's own events run in this skirmish when `rules` ask for them.
+local function setEvents(rules)
+  local on = gateInstalled and type(rules) == "table" and rules.map_events == true
+  core.writeByte(flags.events, on and 1 or 0)
 end
 
 local function clearEnd()
@@ -83,6 +99,8 @@ function session.reset()
   placed = false
   clearEnd()
   setActive(true)
+  setAsking(true)
+  setEvents(nil)
 end
 
 ---A loaded save's state (decoded state.json), or nil for none.
@@ -99,6 +117,8 @@ function session.restore(saved)
   placed = false
   clearEnd()
   setActive(not state.decided or (compiled ~= nil and not state.ended))
+  setAsking(not state.decided)
+  setEvents(state.decided and state.rules or nil)
 end
 
 ---The text of state.json, or nil when the game has no rules to keep.
@@ -120,6 +140,8 @@ local function decide(syncMode)
   end
   state.decided, state.rules, state.start = true, type(rules) == "table" and rules or nil, currentMonths()
   compiled = compileRules(state.rules)
+  setAsking(false)
+  setEvents(state.rules)
 end
 
 ---Ends the game with `winners` (slots) winning, through the game's own end of `syncMode`.
@@ -142,10 +164,23 @@ local function finish(winners, syncMode)
   return true
 end
 
-local function check()
+---The players in the game but `losers`.
+local function winnersBut(losers)
+  local lost = {}
+  for _, slot in ipairs(losers) do lost[slot] = true end
+  local winners = {}
+  for slot = 1, players.MAX do
+    if players.inGame(slot) and not lost[slot] then winners[#winners + 1] = slot end
+  end
+  return winners
+end
+
+---Checks the rules; `native` is the local player's end state that the map's own Win (1) or Lose (2)
+---set in a skirmish this tick, or nil.
+local function check(native)
   local syncMode = core.readInteger(b.syncMode)
   if not state.decided then decide(syncMode) end
-  if compiled == nil or state.ended then
+  if state.ended or (compiled == nil and native == nil) then
     setActive(false)
     return
   end
@@ -163,20 +198,20 @@ local function check()
     for slot = 1, players.MAX do
       placed = placed or players.inGame(slot)
     end
-    if not placed then return end
+    if not placed and native == nil then return end
   end
   local ctx = { you = you, months = currentMonths(), start = state.start or currentMonths() }
-  local lose, win = compiled.lose, compiled.win
+  local lose = placed and compiled and compiled.lose
+  local win = placed and compiled and compiled.win
   local winners
-  if lose ~= nil and lose.test(ctx) then
-    local losers = {}
-    for _, slot in ipairs(lose.players(you)) do losers[slot] = true end
-    winners = {}
-    for slot = 1, players.MAX do
-      if players.inGame(slot) and not losers[slot] then winners[#winners + 1] = slot end
-    end
-  elseif win ~= nil and win.test(ctx) then
+  if lose and lose.test(ctx) then
+    winners = winnersBut(lose.players(you))
+  elseif native == 2 then
+    winners = winnersBut({ you })
+  elseif win and win.test(ctx) then
     winners = win.players(you)
+  elseif native == 1 then
+    winners = { you }
   else
     return
   end
@@ -186,14 +221,34 @@ local function check()
   end
 end
 
----Runs at the start of each game day while the game has open rules.
-function session.daily()
-  local ok, err = pcall(check)
+local function run(fn)
+  local ok, err = pcall(fn)
   if not ok then
     setActive(false)
+    setAsking(false)
     log(ERROR, "Scenario rules stopped after an error.")
     log(WARNING, tostring(err))
   end
+end
+
+---Runs at the start of each game day while the game has open rules.
+function session.daily()
+  run(check)
+end
+
+---Asks for the rules of a skirmish on its first day, before the map's events.
+function session.ask()
+  run(function()
+    if not state.decided then decide(core.readInteger(b.syncMode)) end
+  end)
+end
+
+---Runs when the map's own events changed the local player's end state in a skirmish.
+function session.ended()
+  run(function()
+    local you = players.localSlot()
+    check(you and players.read(you, game.END_STATE) or nil)
+  end)
 end
 
 function session.setProvider(fn)
@@ -201,8 +256,9 @@ function session.setProvider(fn)
   provider = fn
 end
 
-function session.bind(bindings, gameFlags)
-  b, flags = bindings, gameFlags
+---`gate`: the gate to the map's events in skirmish is installed.
+function session.bind(bindings, gameFlags, gate)
+  b, flags, gateInstalled = bindings, gameFlags, gate
   session.reset()
 end
 

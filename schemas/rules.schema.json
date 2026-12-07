@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/Krarilotus/ucp-extension-scenario-events/schemas/rules.schema.json",
-  "title": "Scenario Events: win and lose rules",
+  "title": "Scenario Events: the rules of a game",
   "description": "The rules of a game: win names who win once its condition holds, lose who lose. A lose that holds wins over a win on the same day. Conditions are checked once a game day. A condition that can't be read is reported in the log and never holds.",
   "type": "object",
   "properties": {
@@ -10,6 +10,10 @@
     },
     "lose": {
       "$ref": "#/definitions/rule"
+    },
+    "map_events": {
+      "description": "true: the map's own events (made in the map editor) run in a skirmish, from the date they are due. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. Left out or false: they don't run in a skirmish. A single-player scenario always runs them.",
+      "type": "boolean"
     }
   },
   "additionalProperties": false,

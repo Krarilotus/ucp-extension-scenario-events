@@ -1,2 +1,6 @@
 tags.scenarios: Szenarien
 tags.maps: Karten
+category: 'Szenario-Ereignisse'
+group: 'Szenario-Ereignisse im Gefecht'
+group_descr: 'Missionen, die es verlangen, lassen die Ereignisse ihrer Karte im Gefecht laufen. Aus: Kartenereignisse laufen nie im Gefecht.'
+skirmish_events: 'Szenario-Ereignisse im Gefecht'

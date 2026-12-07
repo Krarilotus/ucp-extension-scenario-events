@@ -1,2 +1,6 @@
 tags.scenarios: 场景
 tags.maps: 地图
+category: '场景事件'
+group: '遭遇战中的场景事件'
+group_descr: '要求此功能的任务会在遭遇战中运行其地图的事件。关闭：遭遇战中从不运行地图事件。'
+skirmish_events: '遭遇战中的场景事件'

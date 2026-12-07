@@ -1,2 +1,6 @@
 tags.scenarios: Forgatókönyvek
 tags.maps: Térképek
+category: 'Forgatókönyv-események'
+group: 'Forgatókönyv-események csetepatéban'
+group_descr: 'Az ezt kérő küldetések csetepatéban is lefuttatják a térképük eseményeit. Kikapcsolva: csetepatéban soha.'
+skirmish_events: 'Forgatókönyv-események csetepatéban'

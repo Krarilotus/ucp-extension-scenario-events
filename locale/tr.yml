@@ -1,2 +1,6 @@
 tags.scenarios: Senaryolar
 tags.maps: Haritalar
+category: 'Senaryo olayları'
+group: 'Çatışmada senaryo olayları'
+group_descr: 'İsteyen görevler haritalarının olaylarını çatışmada çalıştırır. Kapalı: çatışmada harita olayları hiç çalışmaz.'
+skirmish_events: 'Çatışmada senaryo olayları'

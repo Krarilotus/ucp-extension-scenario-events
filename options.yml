@@ -1,0 +1,17 @@
+meta:
+  version: 1.0.0
+options:
+- display: GroupBox
+  category:
+  - '{{category}}'
+  header: '{{group}}'
+  text: '{{group_descr}}'
+  hasHeader: true
+  children:
+  - url: scenario-events.skirmish_events
+    name: scenario-events-skirmish-events
+    text: '{{skirmish_events}}'
+    display: Switch
+    contents:
+      type: boolean
+      value: true

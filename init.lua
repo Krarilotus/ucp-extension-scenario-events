@@ -12,7 +12,7 @@ local function apply(feature, install, ...)
   return ok
 end
 
-local function enable()
+local function enable(config)
   local bindings
   if not apply("Scenario conditions", function()
     bindings = game.bindTick()
@@ -22,6 +22,9 @@ local function enable()
   end
   local flags = {
     active = core.allocate(1, true),
+    asking = core.allocate(1, true),
+    events = core.allocate(1, true),
+    opened = core.allocate(4, true),
     ended = core.allocate(1, true),
     words = core.allocate(2 * players.MAX, true),
   }
@@ -37,25 +40,34 @@ local function enable()
       game.installQuitDialog(bindings, flags.ended)
     end)
   end
-  session.bind(bindings, flags)
+  local gate = config.skirmish_events ~= false and bindings.winnersInstalled
+    and apply("Scenario events in skirmish", function()
+      game.bindGate(bindings)
+      game.installGate(bindings, flags.events, flags.opened)
+    end)
+  session.bind(bindings, flags, gate)
   apply("Scenario conditions", function()
     modules["map-extensions"]:registerSection("scenario-events", session.section)
-    local daily = utils.createLuaFunctionWrapper(function(registers)
-      session.daily()
-      return registers
-    end)
-    game.installTick(bindings, flags.active, daily)
+    local function routine(fn)
+      return utils.createLuaFunctionWrapper(function(registers)
+        fn()
+        return registers
+      end)
+    end
+    game.installTick(bindings, flags, {
+      daily = routine(session.daily), ask = routine(session.ask), ended = routine(session.ended),
+    })
   end)
 end
 
 return {
   enable = function(self, config)
-    enable()
+    enable(config or {})
   end,
   disable = function(self, config) end,
-  ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose }) of the
-  ---game that is starting, or nil. It is asked once, on the first day of a game started from a map;
-  ---`kind` is "scenario" for a single-player scenario and "skirmish" for a skirmish.
+  ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose, map_events })
+  ---of the game that is starting, or nil. It is asked once, on the first day of a game started from
+  ---a map; `kind` is "scenario" for a single-player scenario and "skirmish" for a skirmish.
   registerMissionRules = function(self, provider)
     if type(provider) ~= "function" then error("registerMissionRules: a function is needed", 2) end
     session.setProvider(provider)

@@ -1,2 +1,6 @@
 tags.scenarios: Escenarios
 tags.maps: Mapas
+category: 'Eventos de escenario'
+group: 'Eventos de escenario en escaramuza'
+group_descr: 'Las misiones que lo piden ejecutan los eventos de su mapa en escaramuza. Desactivado: nunca en escaramuza.'
+skirmish_events: 'Eventos de escenario en escaramuza'
