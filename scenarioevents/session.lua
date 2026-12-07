@@ -23,6 +23,7 @@ local flags = nil   -- { active, ended, words }: the bytes and winner words the 
 local provider = nil
 local state = nil   -- { version, decided, rules, start, ended }
 local compiled = nil
+local placed = false -- the keeps have sent out their lords
 local reported = {}
 
 local function reportOnce(text)
@@ -79,6 +80,7 @@ end
 function session.reset()
   state = { version = STATE_VERSION, decided = false }
   compiled = nil
+  placed = false
   clearEnd()
   setActive(true)
 end
@@ -94,6 +96,7 @@ function session.restore(saved)
   end
   state = saved
   compiled = state.decided and compileRules(state.rules) or nil
+  placed = false
   clearEnd()
   setActive(not state.decided or (compiled ~= nil and not state.ended))
 end
@@ -153,6 +156,14 @@ local function check()
   end
   if syncMode == SYNC_SINGLE_PLAYER and players.read(you, game.END_STATE) ~= 0 then
     return
+  end
+  -- The keeps send out every lord in one pass on the game's second day; until then no player has a
+  -- lord, and no rule is checked.
+  if not placed then
+    for slot = 1, players.MAX do
+      placed = placed or players.inGame(slot)
+    end
+    if not placed then return end
   end
   local ctx = { you = you, months = currentMonths(), start = state.start or currentMonths() }
   local lose, win = compiled.lose, compiled.win
