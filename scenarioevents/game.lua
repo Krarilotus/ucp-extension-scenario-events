@@ -212,6 +212,16 @@ local TRIBE_MEMBER_CALL = 4
 -- esi, esi, player size / cmp dword [esi + aiType], 0 / je / ... / mov word [eax + behaviour], si".
 local AI_ADD_HEAD = "56 57 8B 7C 24 0C 8B C7 69 C0 90 04 00 00 0F BF 90 I(? ? ? ?) 8B F2 69 F6 F4 39 00 00"
   .. " 83 BE I(? ? ? ?) 00 74 ? 8B 74 24 10 56 57 52 66 89 B0 I(? ? ? ?)"
+-- The AI's attack recruit: "cmp eax, 2 / jne / push ebp / mov ecx, edi / call
+-- randomlySelectAttackUnitTypeToRecruit / push eax / push ebp / mov ecx, edi / mov [esp + 0x20], eax /
+-- call getUnitTypeForUnitBehaviourType".
+local AI_ATTACK_RECRUIT = "83 F8 02 75 17 55 8B CF E8 ? ? ? ? 50 55 8B CF 89 44 24 20 E8"
+local AI_ATTACK_ROLE, AI_ATTACK_TYPE = 0x8, 0x15
+-- randomlySelectAttackUnitTypeToRecruit's head: "... mov eax, [esi + aiType] / ... / mov eax,
+-- required / mov [eax], edi / add eax, 8 / cmp eax": it clears, then marks, the roles the AI needs
+-- now in its table of { behaviour, required } pairs.
+local AI_ROLES_HEAD = "56 8B 74 24 08 69 F6 F4 39 00 00 8B 86 I(? ? ? ?) 85 C0 75 09 B8 14 00 00 00 5E C2"
+  .. " 04 00 53 8B 9E ? ? ? ? 55 57 8D 50 FF 33 FF B8 I(? ? ? ?) 89 38 83 C0 08 3D"
 game.UNIT_SIZE = 0x490
 -- Unit fields
 game.UNIT_TYPE = 0x8E
@@ -731,9 +741,23 @@ function game.bindInvasionAI(b)
     error("the AI's units and players are not where addUnitToItsTribe reads them", 0)
   end
   local member = callTarget(core.AOBScan(plain(TRIBE_MEMBER)) + TRIBE_MEMBER_CALL)
+  local attackRecruit = core.AOBScan(AI_ATTACK_RECRUIT)
+  local needs = callTarget(attackRecruit + AI_ATTACK_ROLE)
+  local needsType, required = at(needs, AI_ROLES_HEAD)
+  if needsType ~= aiType then
+    error("the AI's attack roles don't read the players' AI character", 0)
+  end
+  local typeCall, typeOf = attackRecruit + AI_ATTACK_TYPE, {}
   local convention = CallingConvention.THISCALL
   b.ai = {
-    state = aiState, tribes = tribes, units = units,
+    state = aiState, tribes = tribes, units = units, required = required,
+    needs = core.exposeCode(needs, 2, convention),
+    -- The recruit's call target is read at each use: other modules route it after startup.
+    recruitType = function(player, behaviour)
+      local target = callTarget(typeCall)
+      typeOf[target] = typeOf[target] or core.exposeCode(target, 3, convention)
+      return typeOf[target](aiState, player, behaviour)
+    end,
     add = core.exposeCode(add, 3, convention),
     raid = core.exposeCode(callTarget(recruit + AI_RECRUIT_RAID), 2, convention),
     remove = core.exposeCode(callTarget(retribe + AI_RETRIBE_REMOVE), 3, convention),

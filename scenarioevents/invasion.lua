@@ -2,8 +2,9 @@
 -- (`map_events.invasions`); otherwise the slot is side + 2. An invasion spawns its units as new tribes
 -- of that slot, without an AI behaviour, and an AI would take them into its defence. Each unit leaves
 -- its tribe; a human's become ordinary troops, an AI's get their role through the AI's own routines:
---   1. an attack role whose unit type it has, while the AI's count of that role is below the role's
---      maximum in its AI character;
+--   1. an attack role the AI needs now and recruits this unit type for: its attack recruit marks the
+--      roles it needs (randomlySelectAttackUnitTypeToRecruit, Crusader 0x4CC070, Extreme 0x4CC2C0)
+--      and asks the unit type of each (the call at Crusader 0x4D3DA5, Extreme 0x4D4155);
 --   2. else the main attack, when its type is one of AttUnitMain1-4;
 --   3. else the raid force.
 -- The roles are the units' own fields, kept in saves.
@@ -17,23 +18,10 @@ local invasion = {}
 invasion.SIDES = { crusader = 0, arabian = 1 }
 
 local MAIN, RAID = 20, 2
--- Attack roles of the AI character: the behaviour, its unit type (or the setting holding it) and
--- the setting holding its maximum. Each role's count is the player's int at ROLE_COUNTS + 4 *
--- (behaviour - 10).
-local ROLES = {
-  { 10, unit = 30, max = 0x23C },     -- engineers, AttMaxEngineers
-  { 11, field = 0x240, max = 0x244 }, -- AttDiggingUnit, AttDiggingUnitMax
-  { 12, unit = 73, max = 0x250 },     -- assassins, AttMaxAssassins
-  { 13, field = 0x248, max = 0x24C }, -- AttUnit2, AttUnit2Max
-  { 14, unit = 29, max = 0x254 },     -- laddermen, AttMaxLaddermen
-  { 15, unit = 5, max = 0x258 },      -- tunnelers, AttMaxTunnelers
-  { 16, field = 0x25C, max = 0x260 }, -- AttUnitPatrol, AttUnitPatrolMax
-  { 17, field = 0x268, max = 0x26C }, -- AttUnitBackup, AttUnitBackupMax
-  { 18, field = 0x274, max = 0x278 }, -- AttUnitEngage, AttUnitEngageMax
-  { 19, field = 0x27C, max = 0x280 }, -- AttUnitSiegeDef, AttUnitSiegeDefMax
-}
 local MAIN_UNITS = 0x288 -- AttUnitMain1-4
-local FIRST_ROLE = 10
+-- The attack roles before the main attack in the AI's table of roles it needs; the player's count of
+-- each is an int at ROLE_COUNTS, in the table's order.
+local ROLES = 10
 
 local b = nil
 local slot = nil    -- the dword the game code reads: the owner of the invasion being spawned, or 0
@@ -41,15 +29,19 @@ local owners = nil  -- { [side] = selector }
 local stopped = false
 local warned = {}
 
----The role of a unit of `kind` for the AI with the settings at `settings` and role counts at `counts`.
-local function role(kind, settings, counts)
-  for _, r in ipairs(ROLES) do
-    local count = counts + 4 * (r[1] - FIRST_ROLE)
-    if (r.unit or core.readInteger(settings + r.field)) == kind
-        and core.readInteger(count) < core.readInteger(settings + r.max) then
-      -- counted at once, as the AI's next count of its units counts it
+---The role of a unit of `kind` for the AI player `owner`, with its settings at `settings` and role
+---counts at `counts`.
+local function role(kind, owner, settings, counts)
+  local ai = b.ai
+  ai.needs(ai.state, owner)
+  for index = 0, ROLES - 1 do
+    local entry = ai.required + 8 * index
+    local behaviour = core.readInteger(entry - 4)
+    if core.readInteger(entry) ~= 0 and ai.recruitType(owner, behaviour) == kind then
+      -- counted at once, so the AI's next look at its needs sees it
+      local count = counts + 4 * index
       core.writeInteger(count, core.readInteger(count) + 1)
-      return r[1]
+      return behaviour
     end
   end
   for index = 0, 3 do
@@ -72,7 +64,7 @@ local function supply(tribe)
     local kind = core.readSmallInteger(ai.units + unit * game.UNIT_SIZE + game.UNIT_TYPE)
     ai.remove(ai.tribes, unit, tribe)
     if character > 0 then
-      local behaviour = role(kind, settings, counts)
+      local behaviour = role(kind, owner, settings, counts)
       if behaviour == RAID then
         ai.raid(ai.state, unit)
       else
