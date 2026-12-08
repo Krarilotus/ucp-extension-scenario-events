@@ -58,6 +58,18 @@ local GATE_SIZE = 12
 -- lost / cmp [ecx + lord], 0 / jg playing", fields of slot 0.
 local PLAYERS = "69 C9 I(? ? ? ?) 83 B9 I(? ? ? ?) 00 7E 09 83 B9 I(? ? ? ?) 00 7F 0C"
 
+-- A lord's death outside a single-player scenario, once per lord: "mov al, 0x63 / cmp [esi + dead],
+-- al / je / mov [esi + dead], al / ... / movsx edi, word [esi + attacker] / test edi, edi / movsx
+-- ebx, word [esi + owner] / ... / je / cmp word [esi + ...], 0 / jne / mov edx, ebx / imul edx, edx,
+-- player size". Past both jumps the game credits the attacking slot (edi) with the kill of the lord
+-- of slot ebx. PlayerData's LORD_KILLED_BY of a lord killed there becomes 1, whoever killed it.
+local LORD_DEATH = "B0 63 38 86 ? ? ? ? 0F 84 ? ? ? ? 88 86 ? ? ? ? A1 ? ? ? ? 0F BF BE I(? ? ? ?) 85 FF"
+  .. " 0F BF 9E I(? ? ? ?) 8D 14 40 A1 ? ? ? ? 8D 0C 90 89 7C 24 10 89 5C 24 20 89 0C 9D ? ? ? ?"
+  .. " 0F 84 ? ? ? ? 66 83 BE ? ? ? ? 00 0F 85 ? ? ? ? 8B D3 69 D2 F4 39 00 00"
+local LORD_DEATH_CREDIT = 0x57
+local LORD_DEATH_SIZE = 8
+local UNIT_ATTACKER = 0x400
+
 -- The tick's reset of the players' per-tick fields, before the units' update: "push ebx / push ebp /
 -- push esi / xor esi, esi / push edi / mov [ecx + ...], esi (6 times) / lea edx, [ecx + slot 1] /
 -- lea ebp, [esi + 8] / lea ebx, [esi + 1]". Its loop over slots 1-8 (ebp counts down from 8) has
@@ -282,6 +294,29 @@ function game.checkPlayers(b)
       or lord ~= b.players + game.LORD_ID then
     error("the players' records are not where the defeat check reads them", 0)
   end
+end
+
+---The lord's death's credit to its killer, as `b.lordDeath`; an error when not found or not reading
+---the unit's owner and attacker.
+function game.bindLordDeath(b)
+  local site, attacker, owner = extract(LORD_DEATH)
+  if attacker - owner ~= UNIT_ATTACKER - game.UNIT_OWNER then
+    error("the lord's death doesn't read the unit's owner and attacker", 0)
+  end
+  b.lordDeath = site + LORD_DEATH_CREDIT
+end
+
+---In sync mode 99, the dword of `killers` (slots 0-8) of a killed lord's slot becomes the slot the
+---game credits with the kill.
+function game.installLordDeath(b, killers)
+  core.insertCode(b.lordDeath, LORD_DEATH_SIZE, { core.AssemblyLambda([[
+    cmp dword [syncMode], 99
+    jne near done
+    mov dword [ebx*4 + killers], edi
+  done:
+    mov edx, ebx
+    imul edx, edx, playerSize
+  ]], { syncMode = b.syncMode, killers = killers, playerSize = game.PLAYER_SIZE }) })
 end
 
 ---The tick's reset of the Fair's field, checked against the field the popularity update reads; an

@@ -195,7 +195,7 @@ local function killedBy(params, withThem)
   local killers, reason = players.selector(params.killer, withThem)
   if killers == nil then return nil, "killer: " .. reason end
   return function(ctx, slot)
-    local killer = players.read(slot, game.LORD_KILLED_BY)
+    local killer = players.killer(slot)
     for _, other in ipairs(killers(ctx.you, ctx.them)) do
       if other == killer then return true end
     end

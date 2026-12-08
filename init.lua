@@ -33,8 +33,15 @@ local function enable(config)
     fairSeen = core.allocate(players.MAX, true),
     pillage = core.allocate(1, true),
     invasionOwner = core.allocate(4, true),
+    killers = core.allocate(4 * (players.MAX + 1), true),
   }
   players.bind(bindings)
+  if apply("Lord killers in skirmish", function()
+    game.bindLordDeath(bindings)
+    game.installLordDeath(bindings, flags.killers)
+  end) then
+    bindings.killers = flags.killers
+  end
   bindings.fairInstalled = apply("Lasting Traveling Fair", function()
     game.bindFair(bindings)
     game.installFair(bindings, flags.fairKept, flags.fairSeen)

@@ -1,8 +1,9 @@
 -- The rules of the running game and their state. A game started from a map asks the mission rules
 -- provider once, on its first game day, with the kind of game ("scenario": single-player scenario,
 -- "skirmish"); the answer is kept in the game's saves (state.json in this
--- module's section of the save), so a loaded save and a replay keep their rules. A save taken in
--- play before the first day keeps the provider's answer, which that day then commits.
+-- module's section of the save), so a loaded save and a replay keep their rules. The saves also keep
+-- the killers of a skirmish's lords. A save taken in play before the first day keeps the provider's
+-- answer, which that day then commits.
 --
 -- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector,
 -- "months": n } }, "events": [ event ],
@@ -48,8 +49,8 @@ local GAME = "game"        -- lasts, and a deadline that never ends
 local WORLD = "world"      -- the progress key of an event without for_each
 
 local b = nil       -- game bindings
-local flags = nil   -- { active, asking, events, opened, ended, words, fairKept, fairSeen }: what
-                    -- the game code reads
+local flags = nil   -- { active, asking, events, opened, ended, words, fairKept, fairSeen, killers }:
+                    -- what the game code reads
 local provider = nil
 local gateInstalled = false -- the map's events can be let into a skirmish
 local state = nil   -- { version, decided, pending, rules, start, ended, fair = { since, slots },
@@ -392,6 +393,23 @@ local function setSeen(slots)
   end
 end
 
+---The slots credited with killing the lords of slots 1-8 (0 for none), or nil when there are none.
+local function killerList()
+  local list, any = {}, false
+  for slot = 1, players.MAX do
+    list[slot] = core.readInteger(flags.killers + slot * 4)
+    any = any or list[slot] ~= 0
+  end
+  return any and list or nil
+end
+
+---Sets the killers of the lords of slots 1-8 from the list `list` (nil for none).
+local function setKillers(list)
+  for slot = 0, players.MAX do
+    core.writeInteger(flags.killers + slot * 4, list and math.tointeger(list[slot]) or 0)
+  end
+end
+
 ---Gives the slots in the set `kept` a kept Fair from the next tick on.
 local function setFair(kept)
   for slot = 1, players.MAX do
@@ -448,6 +466,7 @@ function session.reset()
   clearEnd()
   setFair({})
   setSeen(nil)
+  setKillers(nil)
   setActive(true)
   setAsking(true)
   setEvents(nil)
@@ -482,6 +501,8 @@ function session.restore(saved)
   writeEffects()
   setSeen(type(state.fairSeen) == "table" and state.fairSeen or nil)
   state.fairSeen = nil
+  setKillers(type(state.killers) == "table" and state.killers or nil)
+  state.killers = nil
   setActive(not state.decided or (compiled ~= nil and not state.ended))
   setAsking(not state.decided)
   setEvents(state.decided and state.rules or nil)
@@ -514,12 +535,13 @@ function session.saved()
   if state == nil then return nil end
   if state.decided then
     if state.rules == nil then
-      return json:encode({ version = STATE_VERSION, decided = true })
+      return json:encode({ version = STATE_VERSION, decided = true, killers = killerList() })
     end
     local seen = seenSlots()
     state.fairSeen = #seen > 0 and seen or nil
+    state.killers = killerList()
     local text = json:encode(state)
-    state.fairSeen = nil
+    state.fairSeen, state.killers = nil, nil
     return text
   end
   if state.pending then return json:encode(state) end
