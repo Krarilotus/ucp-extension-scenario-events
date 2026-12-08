@@ -1,4 +1,5 @@
 local game = require("scenarioevents.game")
+local invasion = require("scenarioevents.invasion")
 local pillage = require("scenarioevents.pillage")
 local players = require("scenarioevents.players")
 local session = require("scenarioevents.session")
@@ -51,6 +52,16 @@ local function enable(config)
   local gateBound = apply("Scenario events in skirmish", game.bindGate, bindings)
   local gate = gateBound and config.skirmish_events ~= false and bindings.winnersInstalled
     and apply("Scenario events in skirmish", game.installGate, bindings, flags.events, flags.opened)
+  if gate and apply("Map invasions in skirmish", game.bindInvasion, bindings) then
+    apply("Invasions at their sign post", game.installInvasionSpot, bindings, flags.events)
+    apply("Invasion warnings by their troops", game.installInvasionVoice, bindings, flags.events)
+    apply("Invasion troops in the AI's attack", function()
+      game.bindInvasionAI(bindings)
+      invasion.bind(bindings)
+      game.installInvasionSupply(bindings, flags.events,
+        utils.createLuaFunctionWrapper(invasion.supply))
+    end)
+  end
   if apply("Pillage", function()
     game.bindPillage(bindings)
     game.installPillage(bindings, flags.pillage, {

@@ -126,6 +126,75 @@ local GAIN = "83 EC 0C 53 55 8B 6C 24 18 56 8B 74 24 20 57 56 8B D9 55 89 5C 24 
   .. " 03 EE 01 3C AD I(? ? ? ?)"
 local GOODS = 0x4D0 -- PlayerData's goods array
 
+-- A map's invasion (event kind 1) in scenarioEvents. Its record's side field picks the invading slot
+-- (side + 2) and the warning: 0 infidel_attack.wav and sultan_nervous.bik, 1 arabian_attack.wav and
+-- good_soldier_nervous.bik, others none. Its units[24], one count per invasion unit index, start
+-- 0x70 before the side field.
+local UNITS_FROM_SIDE = -0x70
+-- For each unit row: "mov edx, [esp + record] / mov ecx, [edx + side] / ... / mov eax, [wave] / mov eax,
+-- [eax*4 + posts] / imul eax, eax, 50 / add eax, [esp + spot] / ... / shl eax, 4 / mov ecx, [eax +
+-- spotY] / mov eax, [eax + spotX] / push ecx / push eax / push esi / push edx / mov ecx, tribes / call
+-- spawnUnitsIntoNewTribe / mov eax, [esp + spot] / add eax, 1": a batch spawns on one of the 50 map
+-- border tiles stored for the wave's sign post, as a new tribe of the slot, returned in eax, whose
+-- units have no AI behaviour.
+local INVASION_SPAWN = "8B 54 24 2C 8B 8A I(? ? ? ?) 8B 94 8C 8C 00 00 00 8B 6C 24 24 8D 42 01 89 84 8C 8C"
+  .. " 00 00 00 A1 I(? ? ? ?) 8B 04 85 I(? ? ? ?) 6B C0 32 03 44 24 28 6A 00 55 6A 00 57 83 C1 02 51"
+  .. " C1 E0 04 8B 88 I(? ? ? ?) 8B 80 I(? ? ? ?) 51 50 56 52 B9 I(? ? ? ?) E8 ? ? ? ? 8B 44 24 28 83 C0 01"
+local SPOT_LOAD = 0x3F
+local SPOT_SIZE = 12
+local SPAWNED = 0x59
+local SPAWNED_SIZE = 7
+-- After the rows: "mov ecx, [wave] / mov eax, [ecx*4 + posts] / shl eax, 4 / mov edx, [eax + postY] /
+-- mov eax, [eax + postX] / push edx / push eax / mov ecx, ... / call" points the message at the sign
+-- post; then, with esi the record, "mov eax, [esi + side] / cmp [esp + eax*4 + played], 0 / jne / sub
+-- eax, 0 / mov [esp + eax*4 + played], 1 / je crusader / sub eax, 1 / jne silent" picks the warning
+-- by the side; the Arabian pair follows.
+local INVASION_VOICE = "8B 0D I(? ? ? ?) 8B 04 8D I(? ? ? ?) C1 E0 04 8B 90 I(? ? ? ?) 8B 80 I(? ? ? ?)"
+  .. " 52 50 B9 ? ? ? ? E8 ? ? ? ? 83 3D ? ? ? ? 00 8B 4C 24 30 8B 74 24 2C 89 0D ? ? ? ? 0F 85 ? ? ? ?"
+  .. " 8B 86 I(? ? ? ?) 83 7C 84 40 00 0F 85 ? ? ? ? 83 E8 00 C7 44 84 40 01 00 00 00 74 ? 83 E8 01 75 ?"
+local VOICE_PICK = 0x57
+local VOICE_SIZE = 15
+-- The rows' loop reads the counts as "mov cl, [ebp + side] / imul edx, edx, 0x39 / add cl, 2 / add edx,
+-- row": dword row of the record's 0xE4-byte stride.
+local INVASION_ROW = "8A 8D I(? ? ? ?) 6B D2 39 80 C1 02 81 C2 I(? ? ? ?) 88 88"
+
+-- The AI's routines, thiscall on the AI state. Its routine that spawns units into its attack ends
+-- with "push 0x14 / jmp / push 0x11 / push eax / mov ecx, aiState / call addUnitToItsTribe":
+-- addUnitToItsTribe(unit, behaviour) sets the unit's AI behaviour and adds it to that behaviour's
+-- smallest tribe.
+local AI_ATTACK_SPAWN = "6A 14 EB 02 6A 11 50 B9 I(? ? ? ?) E8"
+local AI_ATTACK_ADD = 0xC
+-- A recruit by the AI's purpose for it: "cmp ecx, 1 / jne / push eax / mov ecx, edi / call raider /
+-- jmp / cmp ecx, 2 / jne / mov edx, [esp + behaviour] / push edx / push eax / mov ecx, edi / call
+-- addUnitToItsTribe": purpose 1 makes it a raider (behaviour 2), purpose 2 an attacker.
+local AI_RECRUIT = "83 F9 01 75 ? 50 8B CF E8 ? ? ? ? EB ? 83 F9 02 75 ? 8B 54 24 18 52 50 8B CF E8"
+local AI_RECRUIT_RAID, AI_RECRUIT_ADD = 0x8, 0x1C
+-- A tunneler of the AI back into its tribe: "test ax, ax / je / movsx ecx, ax / push ecx / push edi /
+-- mov ecx, tribes / call removeUnitFromTribe / push 15 / push edi / mov ecx, ebx / call
+-- addUnitToItsTribe".
+local AI_RETRIBE = "66 85 C0 74 ? 0F BF C8 51 57 B9 I(? ? ? ?) E8 ? ? ? ? 6A 0F 57 8B CB E8"
+local AI_RETRIBE_REMOVE, AI_RETRIBE_ADD = 0xF, 0x19
+-- A tribe's members: "push esi / push ebx / mov ecx, edi / call getUnitIDForIndexInTribe / imul eax,
+-- eax, unit size / lea ecx, [eax + state] / movzx eax, word [ecx] / add esi, 1 / cmp ax, 1 / je".
+local TRIBE_MEMBER = "56 53 8B CF E8 ? ? ? ? 69 C0 90 04 00 00 8D 88 ? ? ? ? 0F B7 01 83 C6 01 66 3D 01"
+  .. " 00 74"
+local TRIBE_MEMBER_CALL = 4
+-- addUnitToItsTribe's head: "... imul eax, eax, unit size / movsx edx, word [eax + owner] / ... / imul
+-- esi, esi, player size / cmp dword [esi + aiType], 0 / je / ... / mov word [eax + behaviour], si".
+local AI_ADD_HEAD = "56 57 8B 7C 24 0C 8B C7 69 C0 90 04 00 00 0F BF 90 I(? ? ? ?) 8B F2 69 F6 F4 39 00 00"
+  .. " 83 BE I(? ? ? ?) 00 74 ? 8B 74 24 10 56 57 52 66 89 B0 I(? ? ? ?)"
+game.UNIT_SIZE = 0x490
+-- Unit fields
+game.UNIT_TYPE = 0x8E
+game.UNIT_OWNER = 0x96
+game.UNIT_BEHAVIOUR = 0x42A
+-- PlayerData fields: the AI character (0 for a human) and the AI's attack role counts, an int per
+-- behaviour from 10
+game.AI_TYPE = 0x2300
+game.ROLE_COUNTS = 0x2BA8
+-- An AI character's settings, from the AI state
+game.AI_SETTINGS_SIZE = 0x2A4
+
 local function plain(aob)
   return (aob:gsub("I%(", ""):gsub("%)", ""))
 end
@@ -447,6 +516,138 @@ function game.installPillage(b, active, routines)
   done:
     ]], { active = active, alive = site.alive, building = routines.building }) })
   end
+end
+
+---The invasion's spawn and warning, as `b.invasion`; an error when not found or not agreeing.
+function game.bindInvasion(b)
+  local spawn, side, wave, posts, spotY, spotX, tribes = extract(INVASION_SPAWN)
+  local voice, voiceWave, voicePosts, postY, postX, voiceSide = extract(INVASION_VOICE)
+  local _, rowSide, row = extract(INVASION_ROW)
+  if voiceWave ~= wave or voicePosts ~= posts or voiceSide ~= side or rowSide ~= side
+      or row * 4 ~= side + UNITS_FROM_SIDE then
+    error("the invasion's spawn and warning don't read the same wave and record", 0)
+  end
+  local pick = voice + VOICE_PICK
+  b.invasion = {
+    spot = spawn + SPOT_LOAD, spawned = spawn + SPAWNED, wave = wave, posts = posts,
+    spotX = spotX, spotY = spotY, postX = postX, postY = postY, tribes = tribes,
+    pick = pick, units = side + UNITS_FROM_SIDE,
+    crusader = pick + 10 + core.readByte(pick + 9),
+    silent = pick + VOICE_SIZE + core.readByte(pick + 14),
+  }
+end
+
+---While the byte `events` is set in sync mode 99, an invasion's units spawn on its sign post.
+function game.installInvasionSpot(b, events)
+  local v = b.invasion
+  core.insertCode(v.spot, SPOT_SIZE, { core.AssemblyLambda([[
+    cmp byte [events], 0
+    je near border
+    cmp dword [syncMode], 99
+    jne near border
+    mov eax, dword [wave]
+    mov eax, dword [eax*4 + posts]
+    shl eax, 4
+    mov ecx, dword [eax + postY]
+    mov eax, dword [eax + postX]
+    jmp near done
+  border:
+    mov ecx, dword [eax + spotY]
+    mov eax, dword [eax + spotX]
+  done:
+  ]], { events = events, syncMode = b.syncMode, wave = v.wave, posts = v.posts, postX = v.postX,
+    postY = v.postY, spotX = v.spotX, spotY = v.spotY }) })
+end
+
+---While the byte `events` is set in sync mode 99, an invasion warns with the Arabian pair when it
+---counts more Arab units (indices 16-22) than European ones (0-8, 14 and 15), else with the
+---Crusader pair. The side still marks the warning played.
+function game.installInvasionVoice(b, events)
+  local v = b.invasion
+  core.insertCode(v.pick, VOICE_SIZE, { core.AssemblyLambda([[
+    mov dword [esp + eax*4 + 0x40], 1
+    cmp byte [events], 0
+    je near bySide
+    cmp dword [syncMode], 99
+    jne near bySide
+    push ecx
+    push edx
+    xor ecx, ecx
+    xor edx, edx
+  tally:
+    cmp edx, 9
+    jl european
+    cmp edx, 14
+    jl skip
+    cmp edx, 16
+    jl european
+    cmp edx, 23
+    jge skip
+    add ecx, dword [esi + edx*4 + units]
+    jmp skip
+  european:
+    sub ecx, dword [esi + edx*4 + units]
+  skip:
+    inc edx
+    cmp edx, 24
+    jl tally
+    test ecx, ecx
+    pop edx
+    pop ecx
+    jg near arabian
+    jmp near crusader
+  bySide:
+    test eax, eax
+    je near crusader
+    cmp eax, 1
+    jne near silent
+  arabian:
+  ]], { events = events, syncMode = b.syncMode, units = v.units, crusader = v.crusader,
+    silent = v.silent }) })
+end
+
+---The AI's routines to give a unit its role, as `b.ai`; an error when not found or not agreeing
+---with `b`.
+function game.bindInvasionAI(b)
+  local attackSpawn, aiState = extract(AI_ATTACK_SPAWN)
+  local add = callTarget(attackSpawn + AI_ATTACK_ADD)
+  local recruit = core.AOBScan(AI_RECRUIT)
+  local retribe, tribes = extract(AI_RETRIBE)
+  if callTarget(recruit + AI_RECRUIT_ADD) ~= add or callTarget(retribe + AI_RETRIBE_ADD) ~= add
+      or tribes ~= b.invasion.tribes then
+    error("the AI's recruits, tunnelers and attack spawns don't use the same routines", 0)
+  end
+  local owner, aiType, behaviour = at(add, AI_ADD_HEAD)
+  local units = owner - game.UNIT_OWNER
+  if aiType ~= b.players + game.AI_TYPE or behaviour ~= units + game.UNIT_BEHAVIOUR then
+    error("the AI's units and players are not where addUnitToItsTribe reads them", 0)
+  end
+  local member = callTarget(core.AOBScan(plain(TRIBE_MEMBER)) + TRIBE_MEMBER_CALL)
+  local convention = CallingConvention.THISCALL
+  b.ai = {
+    state = aiState, tribes = tribes, units = units,
+    add = core.exposeCode(add, 3, convention),
+    raid = core.exposeCode(callTarget(recruit + AI_RECRUIT_RAID), 2, convention),
+    remove = core.exposeCode(callTarget(retribe + AI_RETRIBE_REMOVE), 3, convention),
+    member = core.exposeCode(member, 3, convention),
+  }
+end
+
+---While the byte `events` is set in sync mode 99, calls `supply` after each batch of an invasion
+---spawns, with eax its tribe. `supply` keeps every register.
+function game.installInvasionSupply(b, events, supply)
+  core.insertCode(b.invasion.spawned, SPAWNED_SIZE, { core.AssemblyLambda([[
+    cmp byte [events], 0
+    je near native
+    cmp dword [syncMode], 99
+    jne near native
+    test eax, eax
+    je near native
+    call near supply
+  native:
+    mov eax, dword [esp + 0x28]
+    add eax, 1
+  ]], { events = events, syncMode = b.syncMode, supply = supply }) })
 end
 
 return game
