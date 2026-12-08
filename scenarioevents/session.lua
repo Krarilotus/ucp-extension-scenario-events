@@ -18,7 +18,8 @@
 -- "lasts" } runs its actions on a day its condition holds and a visit is due: once, or `times`
 -- times (default "forever" with `every`) `every` months apart. With `for_each` it is checked for each
 -- player the selector names, as them, and counts its visits per player. An action
--- { name: { "players": selector } } acts for them under for_each, otherwise for you. An action with
+-- { name: { "players": selector } } acts for them under for_each, otherwise for you: `take`
+-- { "goods": { name: amount } } takes those goods from them, at most what they have. An action with
 -- a lasting effect gives its players that effect for `lasts` months (or the action's own length):
 -- it ends on the first day of the month `lasts` months after the visit.
 --
@@ -51,7 +52,8 @@ local flags = nil   -- { active, asking, events, opened, ended, words, fairKept,
 local provider = nil
 local gateInstalled = false -- the map's events can be let into a skirmish
 local state = nil   -- { version, decided, pending, rules, start, ended, fair = { since, slots },
-                    -- fairSeen, events = { [id] = { [slot or WORLD] = { visits, due, done } } },
+                    -- fairSeen, fairHere,
+                    -- events = { [id] = { [slot or WORLD] = { visits, due, done } } },
                     -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } }, carry }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
@@ -150,12 +152,41 @@ local function compileInvasions(events)
   return next(owners) and owners or nil
 end
 
+---`take`'s goods ({ name: amount }) as a function(slot) taking them, at most what the player has;
+---or nil.
+local function compileTake(params, where)
+  local goods = {}
+  for name, amount in pairs(type(params.goods) == "table" and params.goods or {}) do
+    local index = conditions.GOODS[name]
+    local number = type(amount) == "number" and math.tointeger(amount) or nil
+    if index == nil or number == nil or number < 1 then
+      reportOnce(string.format("%s.goods.%s: a good and a whole number from 1 are needed; ignored", where,
+        tostring(name)))
+    else
+      goods[index] = number
+    end
+  end
+  if next(goods) == nil then
+    reportOnce(where .. ".goods: no goods to take; ignored")
+    return nil
+  end
+  return function(slot)
+    for index, amount in pairs(goods) do
+      local held = players.read(slot, conditions.RESOURCES + index * 4)
+      if held > 0 then b.take(slot, index, math.min(held, amount)) end
+    end
+  end
+end
+
 -- The actions of events. `effect` names the lasting effect an action gives its players, `lasts` is
--- its length when the event has none; `on` tells whether its game code is installed, `off` is the
--- warning when it isn't.
+-- its length when the event has none; an action without one runs once per visit through `compile`
+-- (params, where), which reads its `fields`. `on` tells whether its game code is installed, `off`
+-- is the warning when it isn't.
 local ACTIONS = {
   fair = { effect = "fair", lasts = GAME, on = function() return b.fairInstalled end,
     off = "the lasting Traveling Fair is off" },
+  take = { fields = { goods = true }, compile = compileTake, on = function() return b.take ~= nil end,
+    off = "taking goods is off" },
 }
 
 local EVENT_FIELDS = { id = true, for_each = true, when = true, ["do"] = true, every = true,
@@ -168,7 +199,7 @@ local function bounded(value, word)
   return number and number >= 1 and number <= LARGEST and number or nil
 end
 
----An action as { effect, lasts, players = selector }, or nil; and its definition when it has one.
+---An action as { effect, lasts, run, players = selector }, or nil; and its definition when it has one.
 local function compileAction(item, where, withThem)
   local name, params = nil, nil
   if type(item) == "table" then
@@ -186,7 +217,7 @@ local function compileAction(item, where, withThem)
     return nil, action
   end
   for key in pairs(params) do
-    if key ~= "players" then
+    if key ~= "players" and not (action.fields and action.fields[key]) then
       reportOnce(string.format("%s.%s is not an action field; ignored", where, tostring(key)))
     end
   end
@@ -199,7 +230,9 @@ local function compileAction(item, where, withThem)
     reportOnce(where .. ": " .. action.off)
     return nil, action
   end
-  return { effect = action.effect, lasts = action.lasts, players = selector }, action
+  local run = action.compile and action.compile(params, where)
+  if action.compile and run == nil then return nil, action end
+  return { effect = action.effect, lasts = action.lasts, run = run, players = selector }, action
 end
 
 ---An event as { id, forEach, test, actions, every, times, lasts }, or nil.
@@ -325,6 +358,24 @@ local function setEvents(rules)
   invasion.setOwners(on and compileInvasions(events) or nil)
 end
 
+---The slots whose performers set their Fair's field since the bytes were last cleared.
+local function seenSlots()
+  local slots = {}
+  for slot = 1, players.MAX do
+    if core.readByte(flags.fairSeen + slot - 1) ~= 0 then slots[#slots + 1] = slot end
+  end
+  return slots
+end
+
+---Sets the Fair's seen bytes of the slots in the list `slots`, and clears the others.
+local function setSeen(slots)
+  local seen = {}
+  for _, slot in ipairs(slots or {}) do seen[math.tointeger(slot) or 0] = true end
+  for slot = 1, players.MAX do
+    core.writeByte(flags.fairSeen + slot - 1, seen[slot] and 1 or 0)
+  end
+end
+
 ---Gives the slots in the set `kept` a kept Fair from the next tick on.
 local function setFair(kept)
   for slot = 1, players.MAX do
@@ -380,7 +431,7 @@ function session.reset()
   placed = false
   clearEnd()
   setFair({})
-  core.writeByte(flags.fairSeen, 0)
+  setSeen(nil)
   setActive(true)
   setAsking(true)
   setEvents(nil)
@@ -403,7 +454,7 @@ function session.restore(saved)
       or type(state.fair.slots) ~= "table" then
     state.fair = nil
   end
-  for _, key in ipairs({ "events", "deadlines" }) do
+  for _, key in ipairs({ "events", "deadlines", "fairHere" }) do
     if state[key] ~= nil and type(state[key]) ~= "table" then
       log(WARNING, "the save's scenario events " .. key .. " can't be read; they start again")
       state[key] = nil
@@ -413,7 +464,7 @@ function session.restore(saved)
   placed = false
   clearEnd()
   writeEffects()
-  core.writeByte(flags.fairSeen, state.fairSeen == true and 1 or 0)
+  setSeen(type(state.fairSeen) == "table" and state.fairSeen or nil)
   state.fairSeen = nil
   setActive(not state.decided or (compiled ~= nil and not state.ended))
   setAsking(not state.decided)
@@ -449,8 +500,8 @@ function session.saved()
     if state.rules == nil then
       return json:encode({ version = STATE_VERSION, decided = true })
     end
-    state.fairSeen = (compiled ~= nil and compiled.fair ~= nil and core.readByte(flags.fairSeen) ~= 0)
-      or nil
+    local seen = seenSlots()
+    state.fairSeen = #seen > 0 and seen or nil
     local text = json:encode(state)
     state.fairSeen = nil
     return text
@@ -507,16 +558,29 @@ local function winnersBut(losers)
   return winners
 end
 
+---The Fair's performers since the last day: sets ctx.arrived to the set of slots they came for today
+---and tells whether they were there for any slot.
+local function fairDay(ctx)
+  local seen, here, arrived = seenSlots(), {}, {}
+  for _, slot in ipairs(state.fairHere or {}) do here[slot] = true end
+  for _, slot in ipairs(seen) do
+    if not here[slot] then arrived[slot] = true end
+  end
+  setSeen(nil)
+  state.fairHere = #seen > 0 and seen or nil
+  ctx.arrived = arrived
+  return #seen > 0
+end
+
 ---Keeps the Fair's popularity for the players `fair` names, from the day a Traveling Fair's
----performers are first seen while none is kept, for `fair.months` months or for the rest of the game.
----`now` is the current month.
-local function keepFair(fair, you, now)
+---performers are first `seen` while none is kept, for `fair.months` months or for the rest of the
+---game. `now` is the current month.
+local function keepFair(fair, you, now, seen)
   local kept = state.fair
   if kept ~= nil and fair.months ~= nil and now >= kept.since + fair.months then
     kept = nil
   end
-  if core.readByte(flags.fairSeen) ~= 0 then
-    core.writeByte(flags.fairSeen, 0)
+  if seen then
     kept = kept or { since = now }
   end
   if kept ~= nil then kept.slots = fair.players(you) end
@@ -561,7 +625,13 @@ local function runEvents(events, ctx)
         state.events = state.events or {}
         state.events[event.id] = progress or {}
         state.events[event.id][key] = visit
-        for _, action in ipairs(event.actions) do grant(event, action, ctx) end
+        for _, action in ipairs(event.actions) do
+          if action.run then
+            for _, target in ipairs(action.players(ctx.you, ctx.them)) do action.run(target) end
+          else
+            grant(event, action, ctx)
+          end
+        end
       end
     end
   end
@@ -597,7 +667,8 @@ local function check(native)
   local ctx = { you = you, months = months, start = state.start or months }
   local fair = placed and compiled and compiled.fair
   local events = placed and compiled and compiled.events
-  if fair then keepFair(fair, you, months) end
+  local seen = placed and compiled ~= nil and fairDay(ctx)
+  if fair then keepFair(fair, you, months, seen) end
   if events then runEvents(events, ctx) end
   if fair or events then
     endDeadlines(ctx.months)

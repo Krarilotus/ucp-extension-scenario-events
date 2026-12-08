@@ -30,7 +30,7 @@ local function enable(config)
     ended = core.allocate(1, true),
     words = core.allocate(2 * players.MAX, true),
     fairKept = core.allocate(4 * players.MAX, true),
-    fairSeen = core.allocate(1, true),
+    fairSeen = core.allocate(players.MAX, true),
     pillage = core.allocate(1, true),
     invasionOwner = core.allocate(4, true),
   }
@@ -79,6 +79,7 @@ local function enable(config)
   end) then
     pillage.bind(bindings, flags.pillage)
   end
+  apply("Taking goods", game.bindTake, bindings)
   session.bind(bindings, flags, gate)
   apply("Scenario conditions", function()
     modules["map-extensions"]:registerSection("scenario-events", session.section)

@@ -1,4 +1,5 @@
--- Conditions: a condition is an object with one key, its type. They read game state once a game day.
+-- Conditions: a condition is an object with one key, its type. They read game state once a game day;
+-- fair_arrives holds on the day a Traveling Fair's performers come for the player (ctx.arrived).
 -- A condition that can't be read (an unknown type or value) never holds, and neither does a `not`
 -- over it, so an unknown part only ever makes a rule harder to meet.
 
@@ -224,13 +225,15 @@ compile = function(value, where, report, withThem)
   elseif TIME_TESTS[kind] then
     test = TIME_TESTS[kind](params)
     problem = test == nil and "needs a whole year, month 1-12 or months" or nil
-  elseif PLAYER_TESTS[kind] or kind == "lord_killed_by" then
+  elseif PLAYER_TESTS[kind] or kind == "lord_killed_by" or kind == "fair_arrives" then
     local selector, reason = players.selector(params.player, withThem)
     local one
     if selector == nil then
       problem = "player: " .. reason
     elseif kind == "lord_killed_by" then
       one, problem = killedBy(params, withThem)
+    elseif kind == "fair_arrives" then
+      one = function(ctx, slot) return ctx.arrived ~= nil and ctx.arrived[slot] == true end
     else
       local slotTest
       slotTest, problem = PLAYER_TESTS[kind](params)
@@ -255,5 +258,7 @@ compile = function(value, where, report, withThem)
 end
 
 conditions.compile = compile
+conditions.GOODS = GOODS
+conditions.RESOURCES = RESOURCES
 
 return conditions

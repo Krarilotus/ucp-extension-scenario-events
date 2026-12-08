@@ -126,6 +126,14 @@ local GAIN = "83 EC 0C 53 55 8B 6C 24 18 56 8B 74 24 20 57 56 8B D9 55 89 5C 24 
   .. " 03 EE 01 3C AD I(? ? ? ?)"
 local GOODS = 0x4D0 -- PlayerData's goods array
 
+-- processResourceLoss(slot, resource, amount, 0), a thiscall on the building state: takes the amount
+-- from the player's stores of the resource, at most what they hold, and from the goods array; gold
+-- (store kind 0x28) only from the goods array. Its head, up to "... sub [eax*4 + goods], edx".
+local LOSS = "83 EC 10 8B 54 24 18 85 D2 89 0C 24 C7 44 24 08 00 00 00 00 0F 84 ? ? ? ? 83 3D ? ? ? ? 06"
+  .. " 75 ? 83 7C 24 20 00 0F 85 ? ? ? ? 8B 44 24 14 8B 4C 24 1C 69 C0 7D 0E 00 00 03 C2 29 0C 85"
+  .. " ? ? ? ? 8D 04 85 ? ? ? ? 83 C4 10 C2 10 00 52 E8 ? ? ? ? 83 F8 28 89 44 24 0C 75 ? 83 7C 24"
+  .. " 20 00 0F 85 ? ? ? ? 8B 44 24 14 69 C0 7D 0E 00 00 03 C2 8B 54 24 1C 29 14 85 I(? ? ? ?)"
+
 -- A map's invasion (event kind 1) in scenarioEvents. Its record's side field is its troops' side, 0
 -- European (the editor's "Crusader.") and 1 Arab ("Arabian."); it picks the warning, and the invading
 -- slot is side + 2.
@@ -260,16 +268,17 @@ function game.bindFair(b)
 end
 
 ---The tick's reset gives the Fair's field of each slot 1-8 its dword at `kept` (slot 1 first)
----instead of 0, and sets the byte `seen` when performers set the field (to 1) since the last tick.
+---instead of 0, and sets the slot's byte at `seen` (slot 1 first) when performers set the field (to
+---1) since the last tick.
 function game.installFair(b, kept, seen)
   core.insertCode(b.fairReset, FAIR_RESET_SIZE, { core.AssemblyLambda([[
-    cmp dword [edx + fair], 1
-    jne near reset
-    mov byte [seen], 1
-  reset:
     push eax
     mov eax, 8
     sub eax, ebp
+    cmp dword [edx + fair], 1
+    jne near reset
+    mov byte [eax + seen], 1
+  reset:
     mov eax, dword [eax*4 + kept]
     mov dword [edx + fair], eax
     pop eax
@@ -484,6 +493,17 @@ function game.bindPillage(b)
   end
   p.gain = core.exposeCode(gain, 4, CallingConvention.THISCALL)
   b.pillage = p
+end
+
+---The resource loss, as `b.take(slot, resource, amount)`; an error when not found, not using the
+---players' goods, or without the building state of `b.pillage`.
+function game.bindTake(b)
+  local loss, goods = extract(LOSS)
+  if goods ~= b.players + GOODS or b.pillage == nil then
+    error("the resource loss doesn't use the players' goods and the building state", 0)
+  end
+  local take, state = core.exposeCode(loss, 5, CallingConvention.THISCALL), b.pillage.state
+  b.take = function(slot, resource, amount) take(state, slot, resource, amount, 0) end
 end
 
 ---While the byte `active` is set, calls `routines.building` as a building is destroyed (ebx the

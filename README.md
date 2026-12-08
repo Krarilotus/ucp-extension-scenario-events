@@ -19,7 +19,7 @@ With `pillage` in its rules, a player who destroys a listed structure of an enem
 }
 ```
 
-`events` run actions when their own conditions hold. An event with `for_each` is checked for each player named, as `them`, and counts its visits per player; one without it is checked once for the game. `every` makes it come back that many months after a visit, `times` limits the visits, and `lasts` sets how many months the lasting effect of its actions holds (the end of the game with `"game"`). The first action is `fair`: the players get a Traveling Fair's popularity.
+`events` run actions when their own conditions hold. An event with `for_each` is checked for each player named, as `them`, and counts its visits per player; one without it is checked once for the game. `every` makes it come back that many months after a visit, `times` limits the visits, and `lasts` sets how many months the lasting effect of its actions holds (the end of the game with `"game"`). The first action is `fair`: the players get a Traveling Fair's popularity. `take` takes goods from the players' stores, at most what they have: `{ "take": { "goods": { "bow": 12 } } }`; with `{ "fair_arrives": { "player": "you" } }` in its condition, a Traveling Fair is paid for on the day its performers come.
 
 ```json
 {

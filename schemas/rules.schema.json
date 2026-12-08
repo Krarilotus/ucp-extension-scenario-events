@@ -293,6 +293,63 @@
             "fair"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "take": {
+              "description": "Takes goods from the players' stores, at most what they have, once per visit.",
+              "type": "object",
+              "properties": {
+                "players": {
+                  "$ref": "#/definitions/players"
+                },
+                "goods": {
+                  "description": "The amount of each good to take.",
+                  "type": "object",
+                  "propertyNames": {
+                    "enum": [
+                      "logs",
+                      "wood",
+                      "hops",
+                      "stone",
+                      "iron",
+                      "pitch",
+                      "wheat",
+                      "bread",
+                      "cheese",
+                      "meat",
+                      "apple",
+                      "ale",
+                      "gold",
+                      "flour",
+                      "bow",
+                      "crossbow",
+                      "spear",
+                      "pike",
+                      "mace",
+                      "sword",
+                      "leatherarmor",
+                      "ironarmor"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "minProperties": 1
+                }
+              },
+              "required": [
+                "goods"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "take"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1073,6 +1130,28 @@
           },
           "required": [
             "buildings"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fair_arrives": {
+              "description": "Holds on the day a Traveling Fair's performers come for the player.",
+              "type": "object",
+              "properties": {
+                "player": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "required": [
+                "player"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "fair_arrives"
           ],
           "additionalProperties": false
         },
