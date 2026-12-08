@@ -1,16 +1,25 @@
 -- The rules of the running game and their state. A game started from a map asks the mission rules
 -- provider once, on its first game day, with the kind of game ("scenario": single-player scenario,
 -- "skirmish"); the answer is kept in the game's saves (state.json in this
--- module's section of the save), so a loaded save and a replay keep their rules.
+-- module's section of the save), so a loaded save and a replay keep their rules. A save taken in
+-- play before the first day keeps the provider's answer, which that day then commits.
 --
 -- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector,
--- "months": n } } },
+-- "months": n } }, "events": [ event ] },
 -- each rule { "when": condition, "players": selector }. `players` of a win are those who win, of a
 -- lose those who lose (default "you"). When a rule holds, the game ends through the game's own end:
 -- a lose that holds wins over a win on the same day. `map_events` true or an object runs the map's
 -- own events in a skirmish; their Win and Lose end it for you, and a loss on the same day wins over
 -- any win. With `fair`, the players it names get a Traveling Fair's popularity from the day its
 -- performers arrive, for `months` months or for the rest of the game.
+--
+-- An event { "id", "for_each": selector, "when": condition, "do": [ action ], "every", "times",
+-- "lasts" } runs its actions on a day its condition holds and a visit is due: once, or `times`
+-- times (default "forever" with `every`) `every` months apart. With `for_each` it is checked for each
+-- player the selector names, as them, and counts its visits per player. An action
+-- { name: { "players": selector } } acts for them under for_each, otherwise for you. An action with
+-- a lasting effect gives its players that effect for `lasts` months (or the action's own length):
+-- it ends on the first day of the month `lasts` months after the visit.
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
@@ -19,17 +28,24 @@ local players = require("scenarioevents.players")
 local session = {}
 
 local STATE_FILE = "state.json"
-local STATE_VERSION = 1
+local STATE_VERSION = 2
 local SYNC_SINGLE_PLAYER = 0
 local SYNC_SKIRMISH = 99
+local EDITOR_MODES = { [1] = true, [6] = true } -- game modes in which scenarioEvents runs no events
 local FAIR_KEPT = 2 -- the performers write 1; 2 is a kept Fair
+local LARGEST = 0x7FFFFFFF -- every, times and lasts
+local FOREVER = "forever"  -- times
+local GAME = "game"        -- lasts, and a deadline that never ends
+local WORLD = "world"      -- the progress key of an event without for_each
 
 local b = nil       -- game bindings
 local flags = nil   -- { active, asking, events, opened, ended, words, fairKept, fairSeen }: what
                     -- the game code reads
 local provider = nil
 local gateInstalled = false -- the map's events can be let into a skirmish
-local state = nil   -- { version, decided, rules, start, ended, fair = { since, slots } }
+local state = nil   -- { version, decided, pending, rules, start, ended, fair = { since, slots },
+                    -- fairSeen, events = { [id] = { [slot or WORLD] = { visits, due, done } } },
+                    -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } } }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
 local reported = {}
@@ -102,6 +118,131 @@ local function compileFair(events)
   return { players = selector, months = months and math.tointeger(months) }
 end
 
+-- The actions of events. `effect` names the lasting effect an action gives its players, `lasts` is
+-- its length when the event has none; `on` tells whether its game code is installed, `off` is the
+-- warning when it isn't.
+local ACTIONS = {
+  fair = { effect = "fair", lasts = GAME, on = function() return b.fairInstalled end,
+    off = "the lasting Traveling Fair is off" },
+}
+
+local EVENT_FIELDS = { id = true, for_each = true, when = true, ["do"] = true, every = true,
+  times = true, lasts = true }
+
+---`value` when it is a whole number from 1 to LARGEST or `word`, else nil.
+local function bounded(value, word)
+  if value == word and word ~= nil then return value end
+  local number = type(value) == "number" and math.tointeger(value) or nil
+  return number and number >= 1 and number <= LARGEST and number or nil
+end
+
+---An action as { effect, lasts, players = selector }, or nil; and its definition when it has one.
+local function compileAction(item, where, withThem)
+  local name, params = nil, nil
+  if type(item) == "table" then
+    name, params = next(item)
+    if next(item, name) ~= nil then name = nil end
+  end
+  local action = type(name) == "string" and ACTIONS[name] or nil
+  if action == nil then
+    reportOnce(where .. ": an action is an object with one key, a known action; ignored")
+    return nil
+  end
+  where = where .. "." .. name
+  if type(params) ~= "table" then
+    reportOnce(where .. ": needs an object; ignored")
+    return nil, action
+  end
+  for key in pairs(params) do
+    if key ~= "players" then
+      reportOnce(string.format("%s.%s is not an action field; ignored", where, tostring(key)))
+    end
+  end
+  local selector, reason = players.selector(params.players == nil and (withThem and "them" or "you")
+    or params.players, withThem)
+  if selector == nil then
+    reportOnce(where .. ".players: " .. reason .. "; ignored")
+    return nil, action
+  elseif not action.on() then
+    reportOnce(where .. ": " .. action.off)
+    return nil, action
+  end
+  return { effect = action.effect, lasts = action.lasts, players = selector }, action
+end
+
+---An event as { id, forEach, test, actions, every, times, lasts }, or nil.
+local function compileEvent(event, ids)
+  if type(event) ~= "table" or type(event.id) ~= "string" or event.id == "" then
+    reportOnce("events: an event needs an id; ignored")
+    return nil
+  end
+  local name = "events." .. event.id
+  if ids[event.id] then
+    reportOnce(name .. ": the id is used twice; the later event is ignored")
+    return nil
+  end
+  ids[event.id] = true
+  for key in pairs(event) do
+    if not EVENT_FIELDS[key] then
+      reportOnce(string.format("%s.%s is not an event field; ignored", name, tostring(key)))
+    end
+  end
+  local forEach, reason = nil, nil
+  if event.for_each ~= nil then
+    forEach, reason = players.selector(event.for_each)
+    if forEach == nil then
+      reportOnce(name .. ".for_each: " .. reason .. "; the event is ignored")
+      return nil
+    end
+  end
+  local every, times, lasts = event.every, event.times, event.lasts
+  if (every ~= nil and bounded(every) == nil) or (times ~= nil and bounded(times, FOREVER) == nil)
+      or (lasts ~= nil and bounded(lasts, GAME) == nil) then
+    reportOnce(name .. ": every, times and lasts are whole numbers from 1 to 2147483647 (times"
+      .. " also \"forever\", lasts also \"game\"); the event is ignored")
+    return nil
+  end
+  every, times, lasts = bounded(every), bounded(times, FOREVER), bounded(lasts, GAME)
+  if every == nil and times ~= nil and times ~= 1 then
+    reportOnce(name .. ".times: more than one visit needs every; it runs once")
+    times = 1
+  end
+  if type(event["do"]) ~= "table" or #event["do"] == 0 then
+    reportOnce(name .. ".do: a list of actions is needed; the event is ignored")
+    return nil
+  end
+  local withThem = forEach ~= nil
+  local actions, lasting = {}, false
+  for index, item in ipairs(event["do"]) do
+    local action, definition = compileAction(item, string.format("%s.do[%d]", name, index), withThem)
+    actions[#actions + 1] = action
+    lasting = lasting or (definition ~= nil and definition.effect ~= nil)
+  end
+  if lasts ~= nil and not lasting then
+    reportOnce(name .. ".lasts: no action of the event lasts; ignored")
+    lasts = nil
+  end
+  local function report(where, problem)
+    reportOnce(string.format("%s: %s; it never holds", where, problem))
+  end
+  return { id = event.id, forEach = forEach, actions = actions, every = every,
+    times = times or (every and FOREVER or 1), lasts = lasts,
+    test = conditions.compile(event.when, name .. ".when", report, withThem) }
+end
+
+local function compileEvents(events)
+  if events == nil then return nil end
+  if type(events) ~= "table" then
+    reportOnce("events: a list of events is needed; ignored")
+    return nil
+  end
+  local result, ids = {}, {}
+  for _, event in ipairs(events) do
+    result[#result + 1] = compileEvent(event, ids)
+  end
+  return #result > 0 and result or nil
+end
+
 local function compileRules(rules)
   if type(rules) ~= "table" then return nil end
   local events = rules.map_events
@@ -109,8 +250,8 @@ local function compileRules(rules)
     reportOnce("map_events is not true, false or an object; the map's events don't run in skirmish")
   end
   local result = { win = compileRule(rules.win, "win"), lose = compileRule(rules.lose, "lose"),
-    fair = compileFair(events) }
-  return (result.win or result.lose or result.fair) and result or nil
+    fair = compileFair(events), events = compileEvents(rules.events) }
+  return (result.win or result.lose or result.fair or result.events) and result or nil
 end
 
 local function setActive(on)
@@ -128,12 +269,44 @@ local function setEvents(rules)
   core.writeByte(flags.events, on and 1 or 0)
 end
 
----Gives the slots in `slots` (or none) a kept Fair from the next tick on.
-local function setFair(slots)
-  local kept = {}
-  for _, slot in ipairs(slots or {}) do kept[slot] = true end
+---Gives the slots in the set `kept` a kept Fair from the next tick on.
+local function setFair(kept)
   for slot = 1, players.MAX do
     core.writeInteger(flags.fairKept + (slot - 1) * 4, kept[slot] and FAIR_KEPT or 0)
+  end
+end
+
+-- The writers of lasting effects: each gets the set of players (slots, or WORLD) with an open
+-- deadline of its effect. The Fair's also keeps it for the players of map_events.fair.
+local EFFECTS = {
+  fair = function(kept)
+    for _, slot in ipairs(state.fair and state.fair.slots or {}) do kept[slot] = true end
+    setFair(kept)
+  end,
+}
+
+local function writeEffects()
+  for effect, write in pairs(EFFECTS) do
+    local kept = {}
+    for _, effects in pairs(state.deadlines or {}) do
+      for key in pairs(effects[effect] or {}) do
+        kept[tonumber(key) or key] = true
+      end
+    end
+    write(kept)
+  end
+end
+
+---Drops the deadlines that end by month `now`.
+local function endDeadlines(now)
+  for id, effects in pairs(state.deadlines or {}) do
+    for effect, ends in pairs(effects) do
+      for key, month in pairs(ends) do
+        if month ~= GAME and now >= month then ends[key] = nil end
+      end
+      if next(ends) == nil then effects[effect] = nil end
+    end
+    if next(effects) == nil then state.deadlines[id] = nil end
   end
 end
 
@@ -150,7 +323,7 @@ function session.reset()
   compiled = nil
   placed = false
   clearEnd()
-  setFair(nil)
+  setFair({})
   core.writeByte(flags.fairSeen, 0)
   setActive(true)
   setAsking(true)
@@ -159,7 +332,8 @@ end
 
 ---A loaded save's state (decoded state.json), or nil for none.
 function session.restore(saved)
-  if type(saved) ~= "table" or saved.version ~= STATE_VERSION or type(saved.decided) ~= "boolean" then
+  if type(saved) ~= "table" or (saved.version ~= 1 and saved.version ~= STATE_VERSION)
+      or type(saved.decided) ~= "boolean" then
     if saved ~= nil then
       log(WARNING, "the save's scenario events state can't be read; the game's rules are read again")
     end
@@ -167,38 +341,76 @@ function session.restore(saved)
     return
   end
   state = saved
+  state.version = STATE_VERSION
   if type(state.fair) ~= "table" or type(state.fair.since) ~= "number"
       or type(state.fair.slots) ~= "table" then
     state.fair = nil
   end
+  for _, key in ipairs({ "events", "deadlines" }) do
+    if state[key] ~= nil and type(state[key]) ~= "table" then
+      log(WARNING, "the save's scenario events " .. key .. " can't be read; they start again")
+      state[key] = nil
+    end
+  end
   compiled = state.decided and compileRules(state.rules) or nil
   placed = false
   clearEnd()
-  setFair(state.fair and state.fair.slots)
-  core.writeByte(flags.fairSeen, 0)
+  writeEffects()
+  core.writeByte(flags.fairSeen, state.fairSeen == true and 1 or 0)
+  state.fairSeen = nil
   setActive(not state.decided or (compiled ~= nil and not state.ended))
   setAsking(not state.decided)
   setEvents(state.decided and state.rules or nil)
 end
 
----The text of state.json, or nil when the game has no rules to keep.
+---The provider's rules for a game of `syncMode`, or nil; false when the provider failed.
+local function ask(syncMode)
+  if provider == nil then return nil end
+  local ok, result = pcall(provider, syncMode == SYNC_SINGLE_PLAYER and "scenario" or "skirmish")
+  if not ok then
+    log(ERROR, "The mission rules could not be read.")
+    log(WARNING, tostring(result))
+    return false
+  end
+  return type(result) == "table" and result or nil
+end
+
+---The sync mode when the game is played in a single-player scenario or a skirmish, outside the
+---editor; else nil.
+local function playing()
+  if b.gameMode == nil or EDITOR_MODES[core.readInteger(b.gameMode)] then return nil end
+  local syncMode = core.readInteger(b.syncMode)
+  return (syncMode == SYNC_SINGLE_PLAYER or syncMode == SYNC_SKIRMISH) and syncMode or nil
+end
+
+---The text of state.json, or nil when there is nothing to keep. Before the first day, in play, it
+---holds the provider's answer for that day to commit; state stays as it is.
 function session.saved()
-  if state == nil or not state.decided or state.rules == nil then return nil end
-  return json:encode(state)
+  if state == nil then return nil end
+  if state.decided then
+    if state.rules == nil then
+      return json:encode({ version = STATE_VERSION, decided = true })
+    end
+    state.fairSeen = (compiled ~= nil and compiled.fair ~= nil and core.readByte(flags.fairSeen) ~= 0)
+      or nil
+    local text = json:encode(state)
+    state.fairSeen = nil
+    return text
+  end
+  if state.pending then return json:encode(state) end
+  local syncMode = playing()
+  if syncMode == nil then return nil end
+  local rules = ask(syncMode)
+  if rules == false then return nil end
+  return json:encode({ version = STATE_VERSION, decided = false, pending = true, rules = rules })
 end
 
 local function decide(syncMode)
-  local rules = nil
-  if provider ~= nil then
-    local ok, result = pcall(provider, syncMode == SYNC_SINGLE_PLAYER and "scenario" or "skirmish")
-    if ok then
-      rules = result
-    else
-      log(ERROR, "The mission rules could not be read.")
-      log(WARNING, tostring(result))
-    end
+  local rules = state.rules
+  if not state.pending then
+    rules = ask(syncMode) or nil
   end
-  state.decided, state.rules, state.start = true, type(rules) == "table" and rules or nil, currentMonths()
+  state.decided, state.pending, state.rules, state.start = true, nil, rules, currentMonths()
   compiled = compileRules(state.rules)
   setAsking(false)
   setEvents(state.rules)
@@ -249,7 +461,51 @@ local function keepFair(fair, you)
   end
   if kept ~= nil then kept.slots = fair.players(you) end
   state.fair = kept
-  setFair(kept and kept.slots)
+end
+
+---Gives `action`'s players its effect until the visit's deadline; a later deadline already given
+---stays.
+local function grant(event, action, ctx)
+  local lasts = event.lasts or action.lasts
+  local deadline = lasts == GAME and GAME or ctx.months + lasts
+  state.deadlines = state.deadlines or {}
+  local effects = state.deadlines[event.id] or {}
+  state.deadlines[event.id] = effects
+  local ends = effects[action.effect] or {}
+  effects[action.effect] = ends
+  for _, slot in ipairs(action.players(ctx.you, ctx.them)) do
+    local key = tostring(slot)
+    local month = ends[key]
+    if month ~= GAME and (deadline == GAME or month == nil or deadline > month) then
+      ends[key] = deadline
+    end
+  end
+end
+
+---Runs the events whose visit is due and whose condition holds: in their order, each for its players
+---in ascending order.
+local function runEvents(events, ctx)
+  for _, event in ipairs(events) do
+    for _, slot in ipairs(event.forEach and event.forEach(ctx.you) or { WORLD }) do
+      local key = tostring(slot)
+      local progress = state.events and state.events[event.id]
+      local visit = progress and progress[key] or { visits = 0 }
+      ctx.them = slot ~= WORLD and slot or nil
+      if not visit.done and (visit.due == nil or ctx.months >= visit.due) and event.test(ctx) then
+        visit.visits = visit.visits + 1
+        if event.times ~= FOREVER and visit.visits >= event.times then
+          visit.done, visit.due = true, nil
+        else
+          visit.due = ctx.months + event.every
+        end
+        state.events = state.events or {}
+        state.events[event.id] = progress or {}
+        state.events[event.id][key] = visit
+        for _, action in ipairs(event.actions) do grant(event, action, ctx) end
+      end
+    end
+  end
+  ctx.them = nil
 end
 
 ---Checks the rules; `native` is the local player's end state that the map's own Win (1) or Lose (2)
@@ -270,16 +526,22 @@ local function check(native)
     return
   end
   -- The keeps send out every lord in one pass on the game's second day; until then no player has a
-  -- lord, and no rule is checked.
+  -- lord, and no rule or event is checked.
   if not placed then
     for slot = 1, players.MAX do
       placed = placed or players.inGame(slot)
     end
     if not placed and native == nil then return end
   end
-  local fair = placed and compiled and compiled.fair
-  if fair then keepFair(fair, you) end
   local ctx = { you = you, months = currentMonths(), start = state.start or currentMonths() }
+  local fair = placed and compiled and compiled.fair
+  local events = placed and compiled and compiled.events
+  if fair then keepFair(fair, you) end
+  if events then runEvents(events, ctx) end
+  if fair or events then
+    endDeadlines(ctx.months)
+    writeEffects()
+  end
   local lose = placed and compiled and compiled.lose
   local win = placed and compiled and compiled.win
   local winners

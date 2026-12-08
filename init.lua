@@ -46,11 +46,9 @@ local function enable(config)
       game.installQuitDialog(bindings, flags.ended)
     end)
   end
-  local gate = config.skirmish_events ~= false and bindings.winnersInstalled
-    and apply("Scenario events in skirmish", function()
-      game.bindGate(bindings)
-      game.installGate(bindings, flags.events, flags.opened)
-    end)
+  local gateBound = apply("Scenario events in skirmish", game.bindGate, bindings)
+  local gate = gateBound and config.skirmish_events ~= false and bindings.winnersInstalled
+    and apply("Scenario events in skirmish", game.installGate, bindings, flags.events, flags.opened)
   session.bind(bindings, flags, gate)
   apply("Scenario conditions", function()
     modules["map-extensions"]:registerSection("scenario-events", session.section)
@@ -71,9 +69,10 @@ return {
     enable(config or {})
   end,
   disable = function(self, config) end,
-  ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose, map_events })
-  ---of the game that is starting, or nil. It is asked once, on the first day of a game started from
-  ---a map; `kind` is "scenario" for a single-player scenario and "skirmish" for a skirmish.
+  ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose, map_events,
+  ---events }) of the game that is starting, or nil. It is asked on the first day of a game started
+  ---from a map, and by a save before that day; `kind` is "scenario" for a single-player scenario and
+  ---"skirmish" for a skirmish. It must not change the game.
   registerMissionRules = function(self, provider)
     if type(provider) ~= "function" then error("registerMissionRules: a function is needed", 2) end
     session.setProvider(provider)

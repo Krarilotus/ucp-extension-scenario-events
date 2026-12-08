@@ -117,13 +117,13 @@ end
 
 local compile
 
-local function compileList(list, where, report)
+local function compileList(list, where, report, withThem)
   if type(list) ~= "table" or #list == 0 then
     return nil, true, "needs a list of conditions"
   end
   local tests, tainted = {}, false
   for index, item in ipairs(list) do
-    local test, childTainted = compile(item, string.format("%s[%d]", where, index), report)
+    local test, childTainted = compile(item, string.format("%s[%d]", where, index), report, withThem)
     tests[index], tainted = test, tainted or childTainted
   end
   return tests, tainted
@@ -131,10 +131,11 @@ end
 
 local function never() return false end
 
--- type -> function(params, where, report) giving test(ctx) and whether an unreadable part is inside
+-- type -> function(params, where, report, withThem) giving test(ctx) and whether an unreadable part
+-- is inside
 local COMBINATORS = {
-  all = function(list, where, report)
-    local tests, tainted, problem = compileList(list, where, report)
+  all = function(list, where, report, withThem)
+    local tests, tainted, problem = compileList(list, where, report, withThem)
     if tests == nil then return nil, true, problem end
     return function(ctx)
       for _, test in ipairs(tests) do
@@ -143,8 +144,8 @@ local COMBINATORS = {
       return true
     end, tainted
   end,
-  any = function(list, where, report)
-    local tests, tainted, problem = compileList(list, where, report)
+  any = function(list, where, report, withThem)
+    local tests, tainted, problem = compileList(list, where, report, withThem)
     if tests == nil then return nil, true, problem end
     return function(ctx)
       for _, test in ipairs(tests) do
@@ -153,10 +154,10 @@ local COMBINATORS = {
       return false
     end, tainted
   end,
-  count = function(params, where, report)
+  count = function(params, where, report, withThem)
     local need = type(params) == "table" and integer(params.at_least) or nil
     if need == nil then return nil, true, "needs a whole number at_least" end
-    local tests, tainted, problem = compileList(params.of, where .. ".of", report)
+    local tests, tainted, problem = compileList(params.of, where .. ".of", report, withThem)
     if tests == nil then return nil, true, problem end
     return function(ctx)
       local met = 0
@@ -166,8 +167,8 @@ local COMBINATORS = {
       return met >= need
     end, tainted
   end,
-  ["not"] = function(inner, where, report)
-    local test, tainted = compile(inner, where, report)
+  ["not"] = function(inner, where, report, withThem)
+    local test, tainted = compile(inner, where, report, withThem)
     if tainted then return never, true end
     return function(ctx) return not test(ctx) end, false
   end,
@@ -189,12 +190,12 @@ local TIME_TESTS = {
   end,
 }
 
-local function killedBy(params)
-  local killers, reason = players.selector(params.killer)
+local function killedBy(params, withThem)
+  local killers, reason = players.selector(params.killer, withThem)
   if killers == nil then return nil, "killer: " .. reason end
   return function(ctx, slot)
     local killer = players.read(slot, game.LORD_KILLED_BY)
-    for _, other in ipairs(killers(ctx.you)) do
+    for _, other in ipairs(killers(ctx.you, ctx.them)) do
       if other == killer then return true end
     end
     return false
@@ -202,8 +203,9 @@ local function killedBy(params)
 end
 
 ---test(ctx) of condition `value`, and whether an unreadable part is inside it. `report(where,
----problem)` is told about each part that can't be read.
-compile = function(value, where, report)
+---problem)` is told about each part that can't be read. With `withThem`, players may name them, the
+---player ctx.them.
+compile = function(value, where, report, withThem)
   local kind, params = nil, nil
   if type(value) == "table" then
     kind, params = next(value)
@@ -216,19 +218,19 @@ compile = function(value, where, report)
   where = where .. "." .. kind
   local test, tainted, problem
   if COMBINATORS[kind] then
-    test, tainted, problem = COMBINATORS[kind](params, where, report)
+    test, tainted, problem = COMBINATORS[kind](params, where, report, withThem)
   elseif type(params) ~= "table" then
     problem = "needs an object"
   elseif TIME_TESTS[kind] then
     test = TIME_TESTS[kind](params)
     problem = test == nil and "needs a whole year, month 1-12 or months" or nil
   elseif PLAYER_TESTS[kind] or kind == "lord_killed_by" then
-    local selector, reason = players.selector(params.player)
+    local selector, reason = players.selector(params.player, withThem)
     local one
     if selector == nil then
       problem = "player: " .. reason
     elseif kind == "lord_killed_by" then
-      one, problem = killedBy(params)
+      one, problem = killedBy(params, withThem)
     else
       local slotTest
       slotTest, problem = PLAYER_TESTS[kind](params)
@@ -236,7 +238,7 @@ compile = function(value, where, report)
     end
     if one ~= nil then
       test = function(ctx)
-        for _, slot in ipairs(selector(ctx.you)) do
+        for _, slot in ipairs(selector(ctx.you, ctx.them)) do
           if one(ctx, slot) then return true end
         end
         return false

@@ -15,6 +15,19 @@ With `"map_events": true` in its rules, a skirmish runs the map's own events, th
 }
 ```
 
+`events` run actions when their own conditions hold. An event with `for_each` is checked for each player named, as `them`, and counts its visits per player; one without it is checked once for the game. `every` makes it come back that many months after a visit, `times` limits the visits, and `lasts` sets how many months the lasting effect of its actions holds (the end of the game with `"game"`). The first action is `fair`: the players get a Traveling Fair's popularity.
+
+```json
+{
+  "events": [
+    { "id": "enemy-fair", "for_each": "enemies", "when": { "lord_alive": { "player": "them" } },
+      "do": [ { "fair": {} } ], "every": 12, "times": 3, "lasts": 2 },
+    { "id": "fair-for-all", "when": { "date": { "year": 1190 } },
+      "do": [ { "fair": { "players": "everyone" } } ], "lasts": "game" }
+  ]
+}
+```
+
 The rules and their state are kept in saves and replays through Map Extensions. Maps and saves still open without this module; their rules are then not active.
 
 The format is described in [schemas/rules.schema.json](schemas/rules.schema.json).

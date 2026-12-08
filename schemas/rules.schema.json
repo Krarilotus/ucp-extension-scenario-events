@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/Krarilotus/ucp-extension-scenario-events/schemas/rules.schema.json",
   "title": "Scenario Events: the rules of a game",
-  "description": "The rules of a game: win names who win once its condition holds, lose who lose. A lose that holds wins over a win on the same day. Conditions are checked once a game day. A condition that can't be read is reported in the log and never holds.",
+  "description": "The rules of a game: win names who win once its condition holds, lose who lose. A lose that holds wins over a win on the same day. events run actions when their conditions hold. Conditions are checked once a game day, from the day the lords are out. A condition that can't be read is reported in the log and never holds.",
   "type": "object",
   "properties": {
     "win": {
@@ -42,10 +42,118 @@
           "additionalProperties": false
         }
       ]
+    },
+    "events": {
+      "description": "Events, checked in this order once a game day.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/event"
+      }
     }
   },
   "additionalProperties": false,
   "definitions": {
+    "event": {
+      "description": "Runs its actions on a day its condition holds and a visit is due. The ids of a list are unique; a later event with a used id is ignored.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The event's name. Saves keep the event's visits and lasting effects by it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "for_each": {
+          "description": "The event is checked for each of these players in turn, as them, in the order of their colours; its condition and actions may name them. Without it, the event is checked once for the game, and them names no one.",
+          "$ref": "#/definitions/players"
+        },
+        "when": {
+          "$ref": "#/definitions/condition"
+        },
+        "do": {
+          "description": "The actions, run in this order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/action"
+          }
+        },
+        "every": {
+          "description": "Months from a visit until the next one is due, counted for each player of for_each. Left out: the event runs once.",
+          "$ref": "#/definitions/months"
+        },
+        "times": {
+          "description": "How many visits the event makes, for each player of for_each: \"forever\" when left out with every, 1 without it. More than 1 needs every.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/months"
+            },
+            {
+              "const": "forever"
+            }
+          ]
+        },
+        "lasts": {
+          "description": "Months that the lasting effect of each action holds for its players after a visit, or \"game\" for the rest of the game. Left out: each action's own length (fair: the rest of the game). An effect given in month m ends on the first day of month m + lasts; a later visit lengthens it. The game counts the Fair's popularity once a day before the events run: a Fair given on a visit counts from the next day, and one that ends on the first of a month still counts that day.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/months"
+            },
+            {
+              "const": "game"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "when",
+        "do"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "not": {
+          "required": [
+            "every"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "times": {
+            "const": 1
+          }
+        }
+      }
+    },
+    "months": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "action": {
+      "description": "An object with one key, the action's type. Its players are them under for_each, otherwise you, when left out.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "fair": {
+              "description": "The players get a Traveling Fair's popularity, as their own Fair's performers give it, for as long as the event's lasts.",
+              "type": "object",
+              "properties": {
+                "players": {
+                  "$ref": "#/definitions/players"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "fair"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "rule": {
       "type": "object",
       "properties": {
@@ -65,7 +173,7 @@
     "player": {
       "oneOf": [
         {
-          "description": "A colour (slot 1-8) or a role relative to you: you, enemies (not on your team), allies (on your team), everyone.",
+          "description": "A colour (slot 1-8), a role relative to you: you, enemies (not on your team), allies (on your team), everyone; or them, the player an event with for_each is checked for.",
           "enum": [
             "red",
             "orange",
@@ -78,7 +186,8 @@
             "you",
             "enemies",
             "allies",
-            "everyone"
+            "everyone",
+            "them"
           ]
         },
         {
