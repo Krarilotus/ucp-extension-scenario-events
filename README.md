@@ -6,7 +6,11 @@ An extension gives a game its rules when it starts. A rule names who wins or who
 
 When a rule holds, the game ends through its own end: the skirmish end screen, or a scenario's mission finished or game lost screen. Economic and build-only maps can be won this way.
 
-With `"map_events": true` in its rules, a skirmish runs the map's own events, the ones made in the map editor, as a scenario does. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. The option "Scenario events in skirmish" switches this off for every game.
+With `"map_events": true` in its rules, a skirmish runs the map's own events, the ones made in the map editor, as a scenario does. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. `"map_events": { "fair": { "players": "everyone", "months": 600 } }` runs them too, and from the day a Traveling Fair's performers arrive gives the players named the Fair's popularity for that many months, or for the rest of the game without `months`. The option "Scenario events in skirmish" switches this off for every game.
+
+In such a skirmish, a map's invasion arrives at its sign post, and `"map_events": { "invasions": { "crusader": "yellow", "arabian": "blue" } }` names the player who owns each side's invasions (slot 2 and 3 when left out). An AI's invasion troops join the attack roles the AI itself would recruit their unit type for at that moment (for example moat diggers only against a target with a moat), then its main attack, and the others become raiders; a human's become ordinary troops. Bandits, and invasions of a slot no AI plays, attack as in a scenario.
+
+With `pillage` in its rules, a player who destroys a listed structure of an enemy receives a share of its build cost, part by part: `{ "percent": 50, "structures": ["walls", "granary", "round_tower"], "players": "you" }`. Gold always arrives; wood, stone, iron and pitch arrive only in a store with room. A wall tile counts as half a stone. A demolition, a cede and the buildings of a lost lord pay nothing. Pillage works in single player.
 
 ```json
 {
@@ -15,10 +19,27 @@ With `"map_events": true` in its rules, a skirmish runs the map's own events, th
 }
 ```
 
+`{ "lord_killed_by": { "player": "yellow", "killer": "orange" } }` holds once yellow's lord was killed by orange. The killer is the player whose troops dealt the killing blow, also with fire, in scenarios and skirmishes; saves keep it.
+
+`events` run actions when their own conditions hold. An event with `for_each` is checked for each player named, as `them`, and counts its visits per player; one without it is checked once for the game. `every` makes it come back that many months after a visit, `times` limits the visits, and `lasts` sets how many months the lasting effect of its actions holds (the end of the game with `"game"`). The first action is `fair`: the players get a Traveling Fair's popularity. `take` takes goods from the players' stores, at most what they have: `{ "take": { "goods": { "bow": 12 } } }`; with `{ "fair_arrives": { "player": "you" } }` in its condition, a Traveling Fair is paid for on the day its performers come. `say` shows a text in the game's message line, with the game's voice of the theft message, to the players on their own computer: `{ "say": { "text": "The travelling players took twelve bows as their pay." } }`. The mission gives the text in the player's game language.
+
+```json
+{
+  "events": [
+    { "id": "enemy-fair", "for_each": "enemies", "when": { "lord_alive": { "player": "them" } },
+      "do": [ { "fair": {} } ], "every": 12, "times": 3, "lasts": 2 },
+    { "id": "fair-for-all", "when": { "date": { "year": 1190 } },
+      "do": [ { "fair": { "players": "everyone" } } ], "lasts": "game" }
+  ]
+}
+```
+
+`"teams": { "green": 2 }` puts players on other teams on the game's first day. Another extension can ask whether a condition holds now (`holds`).
+
 The rules and their state are kept in saves and replays through Map Extensions. Maps and saves still open without this module; their rules are then not active.
 
 The format is described in [schemas/rules.schema.json](schemas/rules.schema.json).
 
 ## Requirements
 
-UCP3 framework 3.0.8 or later and Map Extensions 1.2.3 or later.
+UCP3 framework 3.0.8 or later, Map Extensions 1.2.3 or later and Text Resource Modifier 0.3.0 or later.
