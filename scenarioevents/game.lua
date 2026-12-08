@@ -133,7 +133,7 @@ function game.bindFair(b)
     error("the tick's reset doesn't clear the Fair's field of the popularity update", 0)
   end
   b.fairReset = head + FAIR_RESET.offset + FAIR_RESET.write
-  b.fairField = field
+  b.fairField = field & 0xFFFFFFFF -- negative: the assembler takes it as a 32-bit value
 end
 
 ---The tick's reset gives the Fair's field of each slot 1-8 its dword at `kept` (slot 1 first)
