@@ -10,7 +10,6 @@ game.END_STATE = 0x2244   -- 0 playing, 1 won, 2 lost
 game.LORD_ID = 0x21F8
 game.LORD_KILLED_BY = 0x2210
 game.CAMPGROUND_ID = 0x1D4
-game.FAIR = 0x2228        -- a Fair's performers set it for their owner; the game never clears it
 -- MapAndTimeState fields, from its startOfDay
 local START_OF_DAY = 0x364
 game.MONTH = 0x328         -- 0-11
@@ -59,10 +58,20 @@ local GATE_SIZE = 12
 -- lost / cmp [ecx + lord], 0 / jg playing", fields of slot 0.
 local PLAYERS = "69 C9 I(? ? ? ?) 83 B9 I(? ? ? ?) 00 7E 09 83 B9 I(? ? ? ?) 00 7F 0C"
 
--- A juggler's update: "movsx eax, [unit + owner] / imul eax, eax, player size / mov ecx, 1 / ... /
--- mov [eax + fair], ecx": its owner gets the Fair's popularity.
-local FAIR_WRITE = "0F BF 86 ? ? ? ? 69 C0 F4 39 00 00 B9 01 00 00 00 01 88 ? ? ? ? 33 DB 66 89 9E"
-  .. " ? ? ? ? 66 01 8E ? ? ? ? 57 0F B7 BE ? ? ? ? 66 3B FB 89 88 I(? ? ? ?)"
+-- The tick's reset of the players' per-tick fields, before the units' update: "push ebx / push ebp /
+-- push esi / xor esi, esi / push edi / mov [ecx + ...], esi (6 times) / lea edx, [ecx + slot 1] /
+-- lea ebp, [esi + 8] / lea ebx, [esi + 1]". Its loop over slots 1-8 (ebp counts down from 8) has
+-- "mov [edx + fair], esi": each unit update of a Fair's jugglers and fire eaters sets the field to
+-- 1 for their owner again, so the Fair's popularity lasts while they are on the map.
+local TICK_RESET = "53 55 56 33 F6 57 89 B1 ? ? ? ? 89 B1 ? ? ? ? 89 B1 ? ? ? ? 89 B1 ? ? ? ?"
+  .. " 89 B1 ? ? ? ? 89 B1 ? ? ? ? 8D 91 I(? ? ? ?) 8D 6E 08 8D 5E 01"
+local FAIR_RESET = { offset = 0x114, write = 0xC,
+  aob = "89 B2 ? ? ? ? 89 B2 ? ? ? ? 89 B2 I(? ? ? ?) 89 9A ? ? ? ? 89 9A ? ? ? ? 89 B2" }
+local FAIR_RESET_SIZE = 6
+-- The popularity update: "mov eax, [esi + edi + fair] / neg eax / sbb eax, eax / and eax, bonus / add
+-- ecx, eax / cmp eax, edx / mov [ebx], ecx / mov [esi + edi + fair + 4], eax": the Fair's popularity
+-- while the field is not 0.
+local FAIR_READ = "8B 84 3E I(? ? ? ?) F7 D8 1B C0 25 ? ? ? ? 03 C8 3B C2 89 0B 89 84 3E ? ? ? ?"
 
 local function plain(aob)
   return (aob:gsub("I%(", ""):gsub("%)", ""))
@@ -114,12 +123,34 @@ function game.checkPlayers(b)
   end
 end
 
----The Fair's field, checked against the juggler's write; an error when they differ.
-function game.checkFair(b)
-  local _, field = extract(FAIR_WRITE)
-  if field ~= b.players + game.FAIR then
-    error("the Fair's performers don't set the field of the players' records", 0)
+---The tick's reset of the Fair's field, checked against the field the popularity update reads; an
+---error when not found or when they differ.
+function game.bindFair(b)
+  local head, slotOne = extract(TICK_RESET)
+  local field = at(head + FAIR_RESET.offset, FAIR_RESET.aob)
+  local _, read = extract(FAIR_READ)
+  if (slotOne + field) & 0xFFFFFFFF ~= read + game.PLAYER_SIZE then
+    error("the tick's reset doesn't clear the Fair's field of the popularity update", 0)
   end
+  b.fairReset = head + FAIR_RESET.offset + FAIR_RESET.write
+  b.fairField = field
+end
+
+---The tick's reset gives the Fair's field of each slot 1-8 its dword at `kept` (slot 1 first)
+---instead of 0, and sets the byte `seen` when performers set the field (to 1) since the last tick.
+function game.installFair(b, kept, seen)
+  core.insertCode(b.fairReset, FAIR_RESET_SIZE, { core.AssemblyLambda([[
+    cmp dword [edx + fair], 1
+    jne near reset
+    mov byte [seen], 1
+  reset:
+    push eax
+    mov eax, 8
+    sub eax, ebp
+    mov eax, dword [eax*4 + kept]
+    mov dword [edx + fair], eax
+    pop eax
+  ]], { fair = b.fairField, kept = kept, seen = seen }) })
 end
 
 ---skirmishEnd's winner write; an error when not found or not matching `b`.

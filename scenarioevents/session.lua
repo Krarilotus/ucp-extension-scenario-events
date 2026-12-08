@@ -3,12 +3,14 @@
 -- "skirmish"); the answer is kept in the game's saves (state.json in this
 -- module's section of the save), so a loaded save and a replay keep their rules.
 --
--- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector } } },
+-- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector,
+-- "months": n } } },
 -- each rule { "when": condition, "players": selector }. `players` of a win are those who win, of a
 -- lose those who lose (default "you"). When a rule holds, the game ends through the game's own end:
 -- a lose that holds wins over a win on the same day. `map_events` true or an object runs the map's
 -- own events in a skirmish; their Win and Lose end it for you, and a loss on the same day wins over
--- any win. With `fair`, the players it names get your Traveling Fair's popularity once you have it.
+-- any win. With `fair`, the players it names get a Traveling Fair's popularity from the day its
+-- performers arrive, for `months` months or for the rest of the game.
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
@@ -20,12 +22,14 @@ local STATE_FILE = "state.json"
 local STATE_VERSION = 1
 local SYNC_SINGLE_PLAYER = 0
 local SYNC_SKIRMISH = 99
+local FAIR_KEPT = 2 -- the performers write 1; 2 is a kept Fair
 
 local b = nil       -- game bindings
-local flags = nil   -- { active, asking, events, opened, ended, words }: what the game code reads
+local flags = nil   -- { active, asking, events, opened, ended, words, fairKept, fairSeen }: what
+                    -- the game code reads
 local provider = nil
 local gateInstalled = false -- the map's events can be let into a skirmish
-local state = nil   -- { version, decided, rules, start, ended }
+local state = nil   -- { version, decided, rules, start, ended, fair = { since, slots } }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
 local reported = {}
@@ -63,7 +67,7 @@ local function compileRule(rule, name)
   return { test = conditions.compile(rule.when, name .. ".when", report), players = selector }
 end
 
----The selector of `map_events.fair.players`, or nil.
+---`map_events.fair` as { players = selector, months = n or nil }, or nil.
 local function compileFair(events)
   if type(events) ~= "table" then return nil end
   for key in pairs(events) do
@@ -78,18 +82,24 @@ local function compileFair(events)
     return nil
   end
   for key in pairs(fair) do
-    if key ~= "players" then
+    if key ~= "players" and key ~= "months" then
       reportOnce(string.format("map_events.fair.%s is not a fair field; ignored", tostring(key)))
     end
+  end
+  local months = fair.months
+  if months ~= nil and (type(months) ~= "number" or math.tointeger(months) == nil or months < 1) then
+    reportOnce("map_events.fair.months: a whole number from 1 is needed; ignored")
+    months = nil
   end
   local selector, reason = players.selector(fair.players)
   if selector == nil then
     reportOnce("map_events.fair.players: " .. reason .. "; ignored")
-  elseif not b.fairBound then
-    reportOnce("map_events.fair: the Traveling Fair for other players is off")
+    return nil
+  elseif not b.fairInstalled then
+    reportOnce("map_events.fair: the lasting Traveling Fair is off")
     return nil
   end
-  return selector
+  return { players = selector, months = months and math.tointeger(months) }
 end
 
 local function compileRules(rules)
@@ -118,6 +128,15 @@ local function setEvents(rules)
   core.writeByte(flags.events, on and 1 or 0)
 end
 
+---Gives the slots in `slots` (or none) a kept Fair from the next tick on.
+local function setFair(slots)
+  local kept = {}
+  for _, slot in ipairs(slots or {}) do kept[slot] = true end
+  for slot = 1, players.MAX do
+    core.writeInteger(flags.fairKept + (slot - 1) * 4, kept[slot] and FAIR_KEPT or 0)
+  end
+end
+
 local function clearEnd()
   core.writeByte(flags.ended, 0)
   for slot = 1, players.MAX do
@@ -131,6 +150,8 @@ function session.reset()
   compiled = nil
   placed = false
   clearEnd()
+  setFair(nil)
+  core.writeByte(flags.fairSeen, 0)
   setActive(true)
   setAsking(true)
   setEvents(nil)
@@ -146,9 +167,15 @@ function session.restore(saved)
     return
   end
   state = saved
+  if type(state.fair) ~= "table" or type(state.fair.since) ~= "number"
+      or type(state.fair.slots) ~= "table" then
+    state.fair = nil
+  end
   compiled = state.decided and compileRules(state.rules) or nil
   placed = false
   clearEnd()
+  setFair(state.fair and state.fair.slots)
+  core.writeByte(flags.fairSeen, 0)
   setActive(not state.decided or (compiled ~= nil and not state.ended))
   setAsking(not state.decided)
   setEvents(state.decided and state.rules or nil)
@@ -208,6 +235,23 @@ local function winnersBut(losers)
   return winners
 end
 
+---Keeps the Fair's popularity for the players `fair` names, from the day a Traveling Fair's
+---performers are first seen while none is kept, for `fair.months` months or for the rest of the game.
+local function keepFair(fair, you)
+  local now = currentMonths()
+  local kept = state.fair
+  if kept ~= nil and fair.months ~= nil and now >= kept.since + fair.months then
+    kept = nil
+  end
+  if core.readByte(flags.fairSeen) ~= 0 then
+    core.writeByte(flags.fairSeen, 0)
+    kept = kept or { since = now }
+  end
+  if kept ~= nil then kept.slots = fair.players(you) end
+  state.fair = kept
+  setFair(kept and kept.slots)
+end
+
 ---Checks the rules; `native` is the local player's end state that the map's own Win (1) or Lose (2)
 ---set in a skirmish this tick, or nil.
 local function check(native)
@@ -234,11 +278,7 @@ local function check(native)
     if not placed and native == nil then return end
   end
   local fair = placed and compiled and compiled.fair
-  if fair and players.read(you, game.FAIR) ~= 0 then
-    for _, slot in ipairs(fair(you)) do
-      players.write(slot, game.FAIR, 1)
-    end
-  end
+  if fair then keepFair(fair, you) end
   local ctx = { you = you, months = currentMonths(), start = state.start or currentMonths() }
   local lose = placed and compiled and compiled.lose
   local win = placed and compiled and compiled.win

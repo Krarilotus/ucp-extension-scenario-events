@@ -25,11 +25,6 @@ function players.read(slot, offset)
   return core.readInteger(b.players + slot * game.PLAYER_SIZE + offset)
 end
 
----Sets the int at `offset` of `slot`'s record.
-function players.write(slot, offset, value)
-  core.writeInteger(b.players + slot * game.PLAYER_SIZE + offset, value)
-end
-
 ---`slot` has a lord that isn't marked killed.
 function players.lordAlive(slot)
   return players.read(slot, game.LORD_ID) > 0 and players.read(slot, game.LORD_KILLED_BY) == 0

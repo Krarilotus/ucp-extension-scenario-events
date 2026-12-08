@@ -21,11 +21,16 @@
           "type": "object",
           "properties": {
             "fair": {
-              "description": "Once your Traveling Fair gives you its popularity, the players named get it too. The game keeps it for the rest of the game.",
+              "description": "From the day a Traveling Fair's performers arrive, the players named get the Fair's popularity: for the months given, or for the rest of the game.",
               "type": "object",
               "properties": {
                 "players": {
                   "$ref": "#/definitions/players"
+                },
+                "months": {
+                  "description": "How long the Fair's popularity lasts, in months. Left out: for the rest of the game.",
+                  "type": "integer",
+                  "minimum": 1
                 }
               },
               "required": [
