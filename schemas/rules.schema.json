@@ -42,6 +42,19 @@
                 "players"
               ],
               "additionalProperties": false
+            },
+            "invasions": {
+              "description": "Who owns the map's invasions of each side (the editor's Crusader. or Arabian. troops): one living player. An AI's invasion troops join its attack and raid forces, a human's become ordinary troops. Left out: slot 2 owns the Crusader invasions, slot 3 the Arabian ones.",
+              "type": "object",
+              "properties": {
+                "crusader": {
+                  "$ref": "#/definitions/player"
+                },
+                "arabian": {
+                  "$ref": "#/definitions/player"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

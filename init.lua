@@ -32,6 +32,7 @@ local function enable(config)
     fairKept = core.allocate(4 * players.MAX, true),
     fairSeen = core.allocate(1, true),
     pillage = core.allocate(1, true),
+    invasionOwner = core.allocate(4, true),
   }
   players.bind(bindings)
   bindings.fairInstalled = apply("Lasting Traveling Fair", function()
@@ -53,11 +54,12 @@ local function enable(config)
   local gate = gateBound and config.skirmish_events ~= false and bindings.winnersInstalled
     and apply("Scenario events in skirmish", game.installGate, bindings, flags.events, flags.opened)
   if gate and apply("Map invasions in skirmish", game.bindInvasion, bindings) then
+    invasion.bind(bindings, flags.invasionOwner)
+    apply("Invasion owners from the rules", game.installInvasionOwner, bindings, flags.events,
+      flags.invasionOwner, utils.createLuaFunctionWrapper(invasion.resolve))
     apply("Invasions at their sign post", game.installInvasionSpot, bindings, flags.events)
-    apply("Invasion warnings by their troops", game.installInvasionVoice, bindings, flags.events)
     apply("Invasion troops in the AI's attack", function()
       game.bindInvasionAI(bindings)
-      invasion.bind(bindings)
       game.installInvasionSupply(bindings, flags.events,
         utils.createLuaFunctionWrapper(invasion.supply))
     end)

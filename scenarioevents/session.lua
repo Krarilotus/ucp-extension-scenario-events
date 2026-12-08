@@ -26,6 +26,7 @@
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
+local invasion = require("scenarioevents.invasion")
 local pillage = require("scenarioevents.pillage")
 local players = require("scenarioevents.players")
 
@@ -91,7 +92,7 @@ end
 local function compileFair(events)
   if type(events) ~= "table" then return nil end
   for key in pairs(events) do
-    if key ~= "fair" then
+    if key ~= "fair" and key ~= "invasions" then
       reportOnce(string.format("map_events.%s is not a map events field; ignored", tostring(key)))
     end
   end
@@ -120,6 +121,29 @@ local function compileFair(events)
     return nil
   end
   return { players = selector, months = months and math.tointeger(months) }
+end
+
+---`map_events.invasions` as { [side] = selector }, or nil.
+local function compileInvasions(events)
+  local invasions = type(events) == "table" and events.invasions
+  if not invasions then return nil end
+  if type(invasions) ~= "table" then
+    reportOnce("map_events.invasions: an object with crusader and arabian is needed; ignored")
+    return nil
+  end
+  local owners = {}
+  for key, value in pairs(invasions) do
+    local side = invasion.SIDES[key]
+    local selector, reason = players.selector(value)
+    if side == nil then
+      reportOnce(string.format("map_events.invasions.%s is not a side; ignored", tostring(key)))
+    elseif selector == nil then
+      reportOnce(string.format("map_events.invasions.%s: %s; ignored", key, reason))
+    else
+      owners[side] = selector
+    end
+  end
+  return next(owners) and owners or nil
 end
 
 -- The actions of events. `effect` names the lasting effect an action gives its players, `lasts` is
@@ -278,6 +302,7 @@ local function setEvents(rules)
   local events = type(rules) == "table" and rules.map_events
   local on = gateInstalled and (events == true or type(events) == "table")
   core.writeByte(flags.events, on and 1 or 0)
+  invasion.setOwners(on and compileInvasions(events) or nil)
 end
 
 ---Gives the slots in the set `kept` a kept Fair from the next tick on.
