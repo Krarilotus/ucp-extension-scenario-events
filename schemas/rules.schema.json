@@ -13,6 +13,11 @@
     },
     "map_events": {
       "description": "true or an object: the map's own events (made in the map editor) run in a skirmish, from the date they are due. Their Win and Lose end a skirmish scenario for you, and a loss on the same day wins over any win. Left out or false: they don't run in a skirmish. A single-player scenario always runs them.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/noThem"
+        }
+      ],
       "oneOf": [
         {
           "type": "boolean"
@@ -64,7 +69,14 @@
         },
         "for_each": {
           "description": "The event is checked for each of these players in turn, as them, in the order of their colours; its condition and actions may name them. Without it, the event is checked once for the game, and them names no one.",
-          "$ref": "#/definitions/players"
+          "allOf": [
+            {
+              "$ref": "#/definitions/players"
+            },
+            {
+              "$ref": "#/definitions/noThem"
+            }
+          ]
         },
         "when": {
           "$ref": "#/definitions/condition"
@@ -123,7 +135,24 @@
             "const": 1
           }
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "for_each"
+          ]
+        },
+        {
+          "properties": {
+            "when": {
+              "$ref": "#/definitions/noThem"
+            },
+            "do": {
+              "$ref": "#/definitions/noThem"
+            }
+          }
+        }
+      ]
     },
     "months": {
       "type": "integer",
@@ -168,7 +197,24 @@
       "required": [
         "when"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/definitions/noThem"
+        }
+      ]
+    },
+    "noThem": {
+      "description": "them names a player only in an event with for_each; here it is not used.",
+      "not": {
+        "const": "them"
+      },
+      "items": {
+        "$ref": "#/definitions/noThem"
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/noThem"
+      }
     },
     "player": {
       "oneOf": [

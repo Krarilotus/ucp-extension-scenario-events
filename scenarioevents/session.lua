@@ -195,14 +195,13 @@ local function compileEvent(event, ids)
       return nil
     end
   end
-  local every, times, lasts = event.every, event.times, event.lasts
-  if (every ~= nil and bounded(every) == nil) or (times ~= nil and bounded(times, FOREVER) == nil)
-      or (lasts ~= nil and bounded(lasts, GAME) == nil) then
+  local every, times, lasts = bounded(event.every), bounded(event.times, FOREVER), bounded(event.lasts, GAME)
+  if (event.every ~= nil and every == nil) or (event.times ~= nil and times == nil)
+      or (event.lasts ~= nil and lasts == nil) then
     reportOnce(name .. ": every, times and lasts are whole numbers from 1 to 2147483647 (times"
       .. " also \"forever\", lasts also \"game\"); the event is ignored")
     return nil
   end
-  every, times, lasts = bounded(every), bounded(times, FOREVER), bounded(lasts, GAME)
   if every == nil and times ~= nil and times ~= 1 then
     reportOnce(name .. ".times: more than one visit needs every; it runs once")
     times = 1
@@ -449,8 +448,8 @@ end
 
 ---Keeps the Fair's popularity for the players `fair` names, from the day a Traveling Fair's
 ---performers are first seen while none is kept, for `fair.months` months or for the rest of the game.
-local function keepFair(fair, you)
-  local now = currentMonths()
+---`now` is the current month.
+local function keepFair(fair, you, now)
   local kept = state.fair
   if kept ~= nil and fair.months ~= nil and now >= kept.since + fair.months then
     kept = nil
@@ -533,10 +532,11 @@ local function check(native)
     end
     if not placed and native == nil then return end
   end
-  local ctx = { you = you, months = currentMonths(), start = state.start or currentMonths() }
+  local months = currentMonths()
+  local ctx = { you = you, months = months, start = state.start or months }
   local fair = placed and compiled and compiled.fair
   local events = placed and compiled and compiled.events
-  if fair then keepFair(fair, you) end
+  if fair then keepFair(fair, you, months) end
   if events then runEvents(events, ctx) end
   if fair or events then
     endDeadlines(ctx.months)
