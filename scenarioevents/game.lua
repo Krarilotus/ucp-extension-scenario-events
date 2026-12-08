@@ -166,6 +166,13 @@ local SPAWNED_SIZE = 7
 -- After the rows: "mov ecx, [wave] / mov eax, [ecx*4 + posts] / shl eax, 4 / mov edx, [eax + postY] /
 -- mov eax, [eax + postX] / push edx / push eax / mov ecx" points the warning at the sign post.
 local INVASION_POST = "8B 0D I(? ? ? ?) 8B 04 8D I(? ? ? ?) C1 E0 04 8B 90 I(? ? ? ?) 8B 80 I(? ? ? ?) 52 50 B9"
+-- An AI's approach tile to its enemy's keep: "movsx ecx, word [eax*2 + tileY] / ... / lea ecx, [ecx +
+-- ecx*2] / sub eax, [ecx*4 + rowStart] / mov edi, ebp / ... / shl edi, 4 / mov [edi + approachX], eax"
+-- turns the tile into x/y and stores them at approachX + slot*16, which is the x/y of sign post
+-- slot - 1. Only the post's tile, 8 bytes after its x, stays the post's.
+local APPROACH_TILE = "0F BF 0C 45 I(? ? ? ?) 89 8E ? ? ? ? 89 86 ? ? ? ? 8D 0C 49 2B 04 8D I(? ? ? ?) 8B FD"
+  .. " 89 86 ? ? ? ? C1 E7 04 89 87 I(? ? ? ?)"
+local POST_TILE = 8
 
 -- The tribes' update, for each active tribe (ecx the tribe, edx its owner, ebx -1): "cmp [edx*4 +
 -- networkIDs], ebx / jne own / cmp [syncMode], 0 / jne own / movsx ecx, word [ecx + kind] / add ecx,
@@ -571,14 +578,14 @@ end
 function game.bindInvasion(b)
   local spawn, side, wave, posts, spotY, spotX, tribes = extract(INVASION_SPAWN)
   local owner, ownerSide = extract(WAVE_OWNER)
-  local _, postWave, postPosts, postY, postX = extract(INVASION_POST)
+  local _, postWave, postPosts, _, postX = extract(INVASION_POST)
   if postWave ~= wave or postPosts ~= posts or ownerSide ~= side then
     error("the invasion's owner, spawn and sign post don't read the same wave and record", 0)
   end
   b.invasion = {
     owner = owner, batchOwner = spawn + BATCH_OWNER, spot = spawn + SPOT_LOAD,
     spawned = spawn + SPAWNED, side = side, wave = wave, posts = posts, spotX = spotX, spotY = spotY,
-    postX = postX, postY = postY, tribes = tribes,
+    postX = postX, tribes = tribes,
   }
 end
 
@@ -615,9 +622,14 @@ function game.installInvasionOwner(b, events, slot, resolve)
   ]], { events = events, syncMode = b.syncMode, slot = slot }) })
 end
 
----While the byte `events` is set in sync mode 99, an invasion's units spawn on its sign post.
+---While the byte `events` is set in sync mode 99, an invasion's units spawn on its sign post's tile;
+---an error when the approach tile code doesn't write the sign posts' x/y.
 function game.installInvasionSpot(b, events)
   local v = b.invasion
+  local _, tileY, rowStart, approachX = extract(APPROACH_TILE)
+  if approachX + 16 ~= v.postX then
+    error("the AI's approach tile doesn't share the sign posts' x/y", 0)
+  end
   core.insertCode(v.spot, SPOT_SIZE, { core.AssemblyLambda([[
     cmp byte [events], 0
     je near border
@@ -626,15 +638,20 @@ function game.installInvasionSpot(b, events)
     mov eax, dword [wave]
     mov eax, dword [eax*4 + posts]
     shl eax, 4
-    mov ecx, dword [eax + postY]
-    mov eax, dword [eax + postX]
+    mov eax, dword [eax + postTile]
+    movsx ecx, word [eax*2 + tileY]
+    push ecx
+    lea ecx, [ecx + ecx*2]
+    sub eax, dword [ecx*4 + rowStart]
+    pop ecx
     jmp near done
   border:
     mov ecx, dword [eax + spotY]
     mov eax, dword [eax + spotX]
   done:
-  ]], { events = events, syncMode = b.syncMode, wave = v.wave, posts = v.posts, postX = v.postX,
-    postY = v.postY, spotX = v.spotX, spotY = v.spotY }) })
+  ]], { events = events, syncMode = b.syncMode, wave = v.wave, posts = v.posts,
+    postTile = v.postX + POST_TILE, tileY = tileY, rowStart = rowStart, spotX = v.spotX,
+    spotY = v.spotY }) })
 end
 
 ---The tribes' update's scenario test, as `b.waves`; an error when not found or not reading the sync
