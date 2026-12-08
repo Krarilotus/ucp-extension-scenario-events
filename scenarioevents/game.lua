@@ -151,6 +151,14 @@ local SPAWNED_SIZE = 7
 -- mov eax, [eax + postX] / push edx / push eax / mov ecx" points the warning at the sign post.
 local INVASION_POST = "8B 0D I(? ? ? ?) 8B 04 8D I(? ? ? ?) C1 E0 04 8B 90 I(? ? ? ?) 8B 80 I(? ? ? ?) 52 50 B9"
 
+-- The tribes' update, for each active tribe (ecx the tribe, edx its owner, ebx -1): "cmp [edx*4 +
+-- networkIDs], ebx / jne own / cmp [syncMode], 0 / jne own / movsx ecx, word [ecx + kind] / add ecx,
+-- -2 / cmp ecx, 0x1D / ja": only in a single-player scenario does a tribe of a slot without a network
+-- ID reach the switch that hands a wave's tribes (bandits, invasions) to the waves' controller.
+local TRIBE_TICK = "39 1C 95 ? ? ? ? 75 ? 83 3D I(? ? ? ?) 00 75 ? 0F BF 49 42 83 C1 FE 83 F9 1D 77"
+local TRIBE_TICK_TEST = 9
+local TRIBE_TICK_SIZE = 9
+
 -- The AI's routines, thiscall on the AI state. Its routine that spawns units into its attack ends
 -- with "push 0x14 / jmp / push 0x11 / push eax / mov ecx, aiState / call addUnitToItsTribe":
 -- addUnitToItsTribe(unit, behaviour) sets the unit's AI behaviour and adds it to that behaviour's
@@ -580,6 +588,41 @@ function game.installInvasionSpot(b, events)
   done:
   ]], { events = events, syncMode = b.syncMode, wave = v.wave, posts = v.posts, postX = v.postX,
     postY = v.postY, spotX = v.spotX, spotY = v.spotY }) })
+end
+
+---The tribes' update's scenario test, as `b.waves`; an error when not found or not reading the sync
+---mode of `b`.
+function game.bindWaves(b)
+  local site, syncMode = extract(TRIBE_TICK)
+  if syncMode ~= b.syncMode then
+    error("the tribes' update doesn't read the sync mode of the game tick", 0)
+  end
+  local test = site + TRIBE_TICK_TEST
+  b.waves = { test = test, own = test + TRIBE_TICK_SIZE + core.readByte(test + 8) }
+end
+
+---While the byte `events` is set in sync mode 99, a tribe of a slot 1-8 that no AI runs goes on as
+---in a single-player scenario, so the waves' controller leads a map event's bandits and invasions.
+function game.installWaves(b, events)
+  core.insertCode(b.waves.test, TRIBE_TICK_SIZE, { core.AssemblyLambda([[
+    cmp dword [syncMode], 0
+    je near done
+    cmp byte [events], 0
+    je near own
+    cmp dword [syncMode], 99
+    jne near own
+    test edx, edx
+    je near own
+    push edx
+    imul edx, edx, playerSize
+    cmp dword [edx + aiType], 0
+    pop edx
+    je near done
+  own:
+    jmp near ownPath
+  done:
+  ]], { events = events, syncMode = b.syncMode, playerSize = game.PLAYER_SIZE,
+    aiType = b.players + game.AI_TYPE, ownPath = b.waves.own }) })
 end
 
 ---The AI's routines to give a unit its role, as `b.ai`; an error when not found or not agreeing

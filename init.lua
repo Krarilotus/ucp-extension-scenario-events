@@ -64,6 +64,12 @@ local function enable(config)
         utils.createLuaFunctionWrapper(invasion.supply))
     end)
   end
+  if gate then
+    apply("Map event waves in skirmish", function()
+      game.bindWaves(bindings)
+      game.installWaves(bindings, flags.events)
+    end)
+  end
   if apply("Pillage", function()
     game.bindPillage(bindings)
     game.installPillage(bindings, flags.pillage, {
