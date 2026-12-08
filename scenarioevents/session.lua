@@ -6,7 +6,7 @@
 --
 -- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector,
 -- "months": n } }, "events": [ event ],
--- "pillage": pillage rule },
+-- "pillage": pillage rule, "teams": { colour: team } },
 -- each rule { "when": condition, "players": selector }. `players` of a win are those who win, of a
 -- lose those who lose (default "you"). When a rule holds, the game ends through the game's own end:
 -- a lose that holds wins over a win on the same day. `map_events` true or an object runs the map's
@@ -22,7 +22,9 @@
 -- a lasting effect gives its players that effect for `lasts` months (or the action's own length):
 -- it ends on the first day of the month `lasts` months after the visit.
 --
--- `pillage` pays players for the enemy structures they destroy (pillage.lua).
+-- `pillage` pays players for the enemy structures they destroy (pillage.lua). `teams` puts the
+-- players of its colours on its teams (0-8, 0 for none) on the first day, before the lords are out; saves keep
+-- the game's teams.
 
 local conditions = require("scenarioevents.conditions")
 local game = require("scenarioevents.game")
@@ -66,11 +68,13 @@ local function currentMonths()
   return core.readInteger(b.mapAndTime + game.YEAR) * 12 + core.readInteger(b.mapAndTime + game.MONTH)
 end
 
+---Reports a part of a condition that can't be read.
+local function report(where, problem)
+  reportOnce(string.format("%s: %s; it never holds", where, problem))
+end
+
 local function compileRule(rule, name)
   if rule == nil then return nil end
-  local function report(where, problem)
-    reportOnce(string.format("%s: %s; it never holds", where, problem))
-  end
   if type(rule) ~= "table" then
     report(name, "a rule is an object with when and players")
     return nil
@@ -249,9 +253,6 @@ local function compileEvent(event, ids)
     reportOnce(name .. ".lasts: no action of the event lasts; ignored")
     lasts = nil
   end
-  local function report(where, problem)
-    reportOnce(string.format("%s: %s; it never holds", where, problem))
-  end
   return { id = event.id, forEach = forEach, actions = actions, every = every,
     times = times or (every and FOREVER or 1), lasts = lasts,
     test = conditions.compile(event.when, name .. ".when", report, withThem) }
@@ -287,6 +288,25 @@ local function setPillage(rules, saved)
   state.carry = pillage.set(rule, saved, function(where, problem)
     reportOnce(string.format("%s: %s; ignored", where, problem))
   end)
+end
+
+---Puts the players of `rules.teams` ({ colour: team 0-8 }) on their teams.
+local function setTeams(rules)
+  local teams = type(rules) == "table" and rules.teams or nil
+  if teams == nil then return end
+  if type(teams) ~= "table" then
+    reportOnce("teams: an object of colours and teams is needed; ignored")
+    return
+  end
+  for colour, team in pairs(teams) do
+    local slot = players.COLORS[colour]
+    local number = type(team) == "number" and math.tointeger(team) or nil
+    if slot == nil or number == nil or number < 0 or number > players.MAX then
+      reportOnce(string.format("teams.%s: a colour and a team 0-8 are needed; ignored", tostring(colour)))
+    else
+      core.writeInteger(b.mapAndTime + game.TEAMS + slot * 4, number)
+    end
+  end
 end
 
 local function setActive(on)
@@ -453,6 +473,7 @@ local function decide(syncMode)
   setAsking(false)
   setEvents(state.rules)
   setPillage(state.rules)
+  setTeams(state.rules)
 end
 
 ---Ends the game with `winners` (slots) winning, through the game's own end of `syncMode`.
@@ -630,6 +651,16 @@ function session.ended()
     local you = players.localSlot()
     check(you and players.read(you, game.END_STATE) or nil)
   end)
+end
+
+---Whether `condition` holds now for the local player; nil when the players can't be read. `where`
+---names it in the log.
+function session.holds(condition, where)
+  local you = b and players.localSlot()
+  if you == nil then return nil end
+  local months = currentMonths()
+  local test = conditions.compile(condition, where, report)
+  return test({ you = you, months = months, start = state and state.start or months })
 end
 
 function session.setProvider(fn)

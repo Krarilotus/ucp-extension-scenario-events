@@ -94,7 +94,7 @@ return {
   end,
   disable = function(self, config) end,
   ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose, map_events,
-  ---events, pillage }) of the game that is starting, or nil. It is asked on the first day of a game started
+  ---events, pillage, teams }) of the game that is starting, or nil. It is asked on the first day of a game started
   ---from a map, and by a save before that day; `kind` is "scenario" for a single-player scenario and
   ---"skirmish" for a skirmish. It must not change the game.
   registerMissionRules = function(self, provider)
@@ -109,6 +109,12 @@ return {
   ---The number of living lords, or nil when the players can't be read.
   livingLords = function(self)
     return players.bound() and players.livingLords() or nil
+  end,
+  ---Whether `condition`, a condition of the rules, holds now for the local player: true or false, or
+  ---nil when the players can't be read. A part that can't be read is logged under `where` and never
+  ---holds.
+  holds = function(self, condition, where)
+    return session.holds(condition, where or "condition")
   end,
 }, {
   proxy = { ignored = { "playerFacts" } },

@@ -32,6 +32,8 @@ With `pillage` in its rules, a player who destroys a listed structure of an enem
 }
 ```
 
+`"teams": { "green": 2 }` puts players on other teams on the game's first day. Another extension can ask whether a condition holds now (`holds`).
+
 The rules and their state are kept in saves and replays through Map Extensions. Maps and saves still open without this module; their rules are then not active.
 
 The format is described in [schemas/rules.schema.json](schemas/rules.schema.json).

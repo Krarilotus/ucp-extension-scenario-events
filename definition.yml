@@ -1,7 +1,7 @@
 name: scenario-events
 display-name: Scenario Events
 author: Krarilotus
-version: 0.3.1
+version: 0.3.2
 type: module
 dependencies:
   framework: ">=3.0.8"
