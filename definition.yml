@@ -6,6 +6,7 @@ type: module
 dependencies:
   framework: ">=3.0.8"
   map-extensions: "^1.2.3"
+  textResourceModifier: ">= 0.3.0"
 meta:
   version: 1.0.0
 game:

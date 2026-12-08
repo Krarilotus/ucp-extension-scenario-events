@@ -80,6 +80,7 @@ local function enable(config)
     pillage.bind(bindings, flags.pillage)
   end
   apply("Taking goods", game.bindTake, bindings)
+  apply("Event messages", game.bindMessage, bindings)
   session.bind(bindings, flags, gate)
   apply("Scenario conditions", function()
     modules["map-extensions"]:registerSection("scenario-events", session.section)

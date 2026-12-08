@@ -350,6 +350,32 @@
             "take"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "say": {
+              "description": "Shows the text in the game's message line, once per visit, to the players on their own computer. A mission gives it in the player's game language.",
+              "type": "object",
+              "properties": {
+                "players": {
+                  "$ref": "#/definitions/players"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "say"
+          ],
+          "additionalProperties": false
         }
       ]
     },

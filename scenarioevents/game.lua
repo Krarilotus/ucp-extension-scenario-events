@@ -134,6 +134,14 @@ local LOSS = "83 EC 10 8B 54 24 18 85 D2 89 0C 24 C7 44 24 08 00 00 00 00 0F 84 
   .. " ? ? ? ? 8D 04 85 ? ? ? ? 83 C4 10 C2 10 00 52 E8 ? ? ? ? 83 F8 28 89 44 24 0C 75 ? 83 7C 24"
   .. " 20 00 0F 85 ? ? ? ? 8B 44 24 14 69 C0 7D 0E 00 00 03 C2 8B 54 24 1C 29 14 85 I(? ? ? ?)"
 
+-- The theft event's message: "push voice / mov ecx, texts / jne / ... push 0xE / push 0xC9 / call
+-- getText / push eax / mov ecx, eventMessages / call showEventMessage". showEventMessage(text, video,
+-- voice), a thiscall, shows the text in the message line with the video and the voice (both copied,
+-- "" for none) and keeps the text's address.
+local MESSAGE = "68 I(? ? ? ?) B9 ? ? ? ? 75 0B 8B 15 ? ? ? ? 52 6A 10 EB 08 A1 ? ? ? ? 50 6A 0E"
+  .. " 68 C9 00 00 00 E8 ? ? ? ? 50 B9 I(? ? ? ?) E8"
+local MESSAGE_CALL = 0x2F
+
 -- A map's invasion (event kind 1) in scenarioEvents. Its record's side field is its troops' side, 0
 -- European (the editor's "Crusader.") and 1 Arab ("Arabian."); it picks the warning, and the invading
 -- slot is side + 2.
@@ -504,6 +512,25 @@ function game.bindTake(b)
   end
   local take, state = core.exposeCode(loss, 5, CallingConvention.THISCALL), b.pillage.state
   b.take = function(slot, resource, amount) take(state, slot, resource, amount, 0) end
+end
+
+---The event message, as `b.say(text)`: shows the UTF-8 text in the message line with the theft
+---event's voice; an error when not found.
+function game.bindMessage(b)
+  local site, voice, messages = extract(MESSAGE)
+  local show = core.exposeCode(callTarget(site + MESSAGE_CALL), 4, CallingConvention.THISCALL)
+  local noVideo = core.allocate(1, true)
+  local shown = {} -- text -> its address in the game's encoding, kept for the message line
+  b.say = function(text)
+    local address = shown[text]
+    if address == nil then
+      local encoded = modules.textResourceModifier:TransformText(text)
+      address = core.allocate(#encoded + 1, true)
+      core.writeString(address, encoded)
+      shown[text] = address
+    end
+    show(messages, address, noVideo, voice)
+  end
 end
 
 ---While the byte `active` is set, calls `routines.building` as a building is destroyed (ebx the

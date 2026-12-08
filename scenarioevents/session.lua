@@ -19,9 +19,10 @@
 -- times (default "forever" with `every`) `every` months apart. With `for_each` it is checked for each
 -- player the selector names, as them, and counts its visits per player. An action
 -- { name: { "players": selector } } acts for them under for_each, otherwise for you: `take`
--- { "goods": { name: amount } } takes those goods from them, at most what they have. An action with
--- a lasting effect gives its players that effect for `lasts` months (or the action's own length):
--- it ends on the first day of the month `lasts` months after the visit.
+-- { "goods": { name: amount } } takes those goods from them, at most what they have; `say`
+-- { "text": "..." } shows the text in the game's message line, for them on this computer. An
+-- action with a lasting effect gives its players that effect for `lasts` months (or the action's
+-- own length): it ends on the first day of the month `lasts` months after the visit.
 --
 -- `pillage` pays players for the enemy structures they destroy (pillage.lua). `teams` puts the
 -- players of its colours on its teams (0-8, 0 for none) on the first day, before the lords are out; saves keep
@@ -178,6 +179,19 @@ local function compileTake(params, where)
   end
 end
 
+---`say`'s text as a function(slot) showing it in the message line when the slot is the local
+---player's; or nil.
+local function compileSay(params, where)
+  local text = params.text
+  if type(text) ~= "string" or text == "" then
+    reportOnce(where .. ".text: a text is needed; ignored")
+    return nil
+  end
+  return function(slot)
+    if slot == players.localSlot() then b.say(text) end
+  end
+end
+
 -- The actions of events. `effect` names the lasting effect an action gives its players, `lasts` is
 -- its length when the event has none; an action without one runs once per visit through `compile`
 -- (params, where), which reads its `fields`. `on` tells whether its game code is installed, `off`
@@ -187,6 +201,8 @@ local ACTIONS = {
     off = "the lasting Traveling Fair is off" },
   take = { fields = { goods = true }, compile = compileTake, on = function() return b.take ~= nil end,
     off = "taking goods is off" },
+  say = { fields = { text = true }, compile = compileSay, on = function() return b.say ~= nil end,
+    off = "messages are off" },
 }
 
 local EVENT_FIELDS = { id = true, for_each = true, when = true, ["do"] = true, every = true,
