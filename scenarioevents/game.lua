@@ -181,6 +181,11 @@ local POST_TILE = 8
 local TRIBE_TICK = "39 1C 95 ? ? ? ? 75 ? 83 3D I(? ? ? ?) 00 75 ? 0F BF 49 42 83 C1 FE 83 F9 1D 77"
 local TRIBE_TICK_TEST = 9
 local TRIBE_TICK_SIZE = 9
+-- The waves' controller, every tick for each wave whose owner isn't slot 1: "imul eax, eax, player
+-- size / cmp byte [esi + active], bl / mov dword [eax + attackTarget], 1 / je": the owner attacks slot 1.
+local WAVE_TARGET = "69 C0 I(? ? ? ?) 38 9E I(? ? ? ?) C7 80 I(? ? ? ?) 01 00 00 00 0F 84"
+local WAVE_TARGET_SIZE = 22
+local ATTACK_TARGET = 0x2BD8
 
 -- The AI's routines, thiscall on the AI state. Its routine that spawns units into its attack ends
 -- with "push 0x14 / jmp / push 0x11 / push eax / mov ecx, aiState / call addUnitToItsTribe":
@@ -654,20 +659,40 @@ function game.installInvasionSpot(b, events)
     spotY = v.spotY }) })
 end
 
----The tribes' update's scenario test, as `b.waves`; an error when not found or not reading the sync
----mode of `b`.
+---The tribes' update's scenario test and the waves' controller's target, as `b.waves`; an error when
+---not found or not reading the sync mode and players of `b`.
 function game.bindWaves(b)
   local site, syncMode = extract(TRIBE_TICK)
   if syncMode ~= b.syncMode then
     error("the tribes' update doesn't read the sync mode of the game tick", 0)
   end
+  local target, size, active, attackTarget = extract(WAVE_TARGET)
+  if size ~= game.PLAYER_SIZE or attackTarget ~= b.players + ATTACK_TARGET then
+    error("the waves' controller doesn't set the owner's attack target", 0)
+  end
   local test = site + TRIBE_TICK_TEST
-  b.waves = { test = test, own = test + TRIBE_TICK_SIZE + core.readByte(test + 8) }
+  b.waves = { test = test, own = test + TRIBE_TICK_SIZE + core.readByte(test + 8), target = target,
+    active = active }
 end
 
 ---While the byte `events` is set in sync mode 99, a tribe of a slot 1-8 that no AI runs goes on as
----in a single-player scenario, so the waves' controller leads a map event's bandits and invasions.
+---in a single-player scenario, so the waves' controller leads a map event's bandits and invasions,
+---and an AI that owns a wave keeps its own attack target.
 function game.installWaves(b, events)
+  core.insertCode(b.waves.target, WAVE_TARGET_SIZE, { core.AssemblyLambda([[
+    imul eax, eax, playerSize
+    cmp byte [events], 0
+    je near pin
+    cmp dword [syncMode], 99
+    jne near pin
+    cmp dword [eax + aiType], 0
+    jne near done
+  pin:
+    mov dword [eax + attackTarget], 1
+  done:
+    cmp byte [esi + active], bl
+  ]], { events = events, syncMode = b.syncMode, playerSize = game.PLAYER_SIZE,
+    aiType = b.players + game.AI_TYPE, attackTarget = b.players + ATTACK_TARGET, active = b.waves.active }) })
   core.insertCode(b.waves.test, TRIBE_TICK_SIZE, { core.AssemblyLambda([[
     cmp dword [syncMode], 0
     je near done
