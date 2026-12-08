@@ -36,7 +36,7 @@ local function enable(config)
     killers = core.allocate(4 * (players.MAX + 1), true),
   }
   players.bind(bindings)
-  if apply("Lord killers in skirmish", function()
+  if apply("Lord killers", function()
     game.bindLordDeath(bindings)
     game.installLordDeath(bindings, flags.killers)
   end) then

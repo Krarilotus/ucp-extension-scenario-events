@@ -31,10 +31,10 @@ function players.lordAlive(slot)
   return players.read(slot, game.LORD_ID) > 0 and players.read(slot, game.LORD_KILLED_BY) == 0
 end
 
----The slot credited with killing `slot`'s lord, 0 for none: in a skirmish from the killers the lord's
----death records (b.killers), else the lord's LORD_KILLED_BY.
+---The slot credited with killing `slot`'s lord, 0 for none: from the killers the lord's death
+---records (b.killers), else the lord's LORD_KILLED_BY.
 function players.killer(slot)
-  if b.killers ~= nil and core.readInteger(b.syncMode) == 99 then
+  if b.killers ~= nil then
     return core.readInteger(b.killers + slot * 4)
   end
   return players.read(slot, game.LORD_KILLED_BY)
