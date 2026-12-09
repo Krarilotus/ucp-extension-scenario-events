@@ -5,4 +5,6 @@ files:
 - src: "*.lua"
 - src: "scenarioevents/*.lua"
   target: "scenarioevents/"
+- src: "editor/*.lua"
+  target: "editor/"
 - src: "locale"

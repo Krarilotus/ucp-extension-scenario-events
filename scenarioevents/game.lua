@@ -58,6 +58,211 @@ local GATE_SIZE = 12
 -- lost / cmp [ecx + lord], 0 / jg playing", fields of slot 0.
 local PLAYERS = "69 C9 I(? ? ? ?) 83 B9 I(? ? ? ?) 00 7E 09 83 B9 I(? ? ? ?) 00 7F 0C"
 
+-- A lord's death. In a single-player scenario: "movzx eax, word [esi + attacker] / test ax, ax /
+-- mov [ebp + LORD_KILLED_BY], 10 / je / movsx eax, ax / cmp eax, [localSlot] / je / mov [ebp +
+-- LORD_KILLED_BY], eax / jmp", so LORD_KILLED_BY stays 10 when the attacker is none or the local
+-- player. Outside it, once per lord: "mov al, 0x63 / cmp [esi + dead], al / je / mov [esi + dead],
+-- al / ... / movsx edi, word [esi + attacker] / test edi, edi / movsx ebx, word [esi + owner] / ... /
+-- je / cmp word [esi + ...], 0 / jne / mov edx, ebx / imul edx, edx, player size". Past both jumps
+-- the game credits the attacking slot (edi) with the kill of the lord of slot ebx. PlayerData's
+-- LORD_KILLED_BY of a lord killed there becomes 1, whoever killed it.
+local LORD_DEATH = "0F B7 86 I(? ? ? ?) 66 85 C0 C7 85 ? ? ? ? 0A 00 00 00 0F 84 ? ? ? ? 0F BF C0"
+  .. " 3B 05 I(? ? ? ?) 0F 84 ? ? ? ? 89 85 ? ? ? ? E9 ? ? ? ?"
+  .. " B0 63 38 86 ? ? ? ? 0F 84 ? ? ? ? 88 86 ? ? ? ? A1 ? ? ? ? 0F BF BE I(? ? ? ?) 85 FF"
+  .. " 0F BF 9E I(? ? ? ?) 8D 14 40 A1 ? ? ? ? 8D 0C 90 89 7C 24 10 89 5C 24 20 89 0C 9D ? ? ? ?"
+  .. " 0F 84 ? ? ? ? 66 83 BE ? ? ? ? 00 0F 85 ? ? ? ? 8B D3 69 D2 F4 39 00 00"
+local LORD_DEATH_SCENARIO = 0x1A
+local LORD_DEATH_SCENARIO_SIZE = 9
+local LORD_DEATH_CREDIT = 0x8B
+local LORD_DEATH_SIZE = 8
+local UNIT_ATTACKER = 0x400
+
+-- The tick's reset of the players' per-tick fields, before the units' update: "push ebx / push ebp /
+-- push esi / xor esi, esi / push edi / mov [ecx + ...], esi (6 times) / lea edx, [ecx + slot 1] /
+-- lea ebp, [esi + 8] / lea ebx, [esi + 1]". Its loop over slots 1-8 (ebp counts down from 8) has
+-- "mov [edx + fair], esi": each unit update of a Fair's jugglers and fire eaters sets the field to
+-- 1 for their owner again, so the Fair's popularity lasts while they are on the map.
+local TICK_RESET = "53 55 56 33 F6 57 89 B1 ? ? ? ? 89 B1 ? ? ? ? 89 B1 ? ? ? ? 89 B1 ? ? ? ?"
+  .. " 89 B1 ? ? ? ? 89 B1 ? ? ? ? 8D 91 I(? ? ? ?) 8D 6E 08 8D 5E 01"
+local FAIR_RESET = { offset = 0x114, write = 0xC,
+  aob = "89 B2 ? ? ? ? 89 B2 ? ? ? ? 89 B2 I(? ? ? ?) 89 9A ? ? ? ? 89 9A ? ? ? ? 89 B2" }
+local FAIR_RESET_SIZE = 6
+-- The popularity update: "mov eax, [esi + edi + fair] / neg eax / sbb eax, eax / and eax, bonus / add
+-- ecx, eax / cmp eax, edx / mov [ebx], ecx / mov [esi + edi + fair + 4], eax": the Fair's popularity
+-- while the field is not 0.
+local FAIR_READ = "8B 84 3E I(? ? ? ?) F7 D8 1B C0 25 ? ? ? ? 03 C8 3B C2 89 0B 89 84 3E ? ? ? ?"
+
+-- The map's two damage routines, a hit on one tile and the hits around it. Their heads turn a
+-- negative attacking slot positive in its stack argument (`attacker` in their bodies). Each `at`
+-- entry is an offset from the head and the code there:
+--   owner: a wall tile's owner, "(byte [tile + map + owner] & 7) + 1";
+--   wall: a wall tile whose height has reached its base is removed, "push tile / mov ecx, ... /
+--     call";
+--   slots: "mov ebx, [esp + attacker]" on every path to `building`;
+--   building: "test ax, ax / jg alive" on the building's new hit points, falling through to its
+--     destruction; esi is its record offset (id * record size), and the owner field is captured.
+-- The direct routine also hands the building state to the removal of a gatehouse's drawbridge.
+local DAMAGE = {
+  {
+    head = "83 EC 0C 53 55 56 8B 74 24 30 33 ED 33 D2 3B F5 57 8B F9 89 6C 24 14 89 6C 24 10"
+      .. " 89 54 24 18 7D ? F7 DE 83 3C B5 ? ? ? ? FF 89 74 24 34",
+    attacker = 0x34, tile = "ebx", map = "edi",
+    owner = { 0x71, "0F B6 8C 3B I(? ? ? ?) 83 E1 07 83 C1 01" },
+    wall = { 0x1DB, "53 B9 ? ? ? ? E8 ? ? ? ? 81 A4 9F 60 51 16 00 FF F4 BE FF" },
+    slots = { { 0x3EB, "8B 5C 24 34" }, { 0x3FE, "8B 5C 24 34 8B 44 24 3C 85 C0 74 36" } },
+    building = { 0x447, "66 85 C0 0F 8F I(? ? ? ?) 0F BF 86 I(? ? ? ?)" },
+    state = { 0x35D, "53 B9 I(? ? ? ?) E8" },
+  },
+  {
+    head = "83 EC 20 8B 44 24 24 53 55 89 44 24 20 8B 44 24 3C 85 C0 8B E9 8B 4C 24 34 56 57"
+      .. " 89 4C 24 24 C7 44 24 14 00 00 00 00 7D ? F7 D8 83 3C 85 ? ? ? ? FF 89 44 24 44",
+    attacker = 0x44, tile = "esi", map = "ebp",
+    owner = { 0xA9, "0F B6 84 2E I(? ? ? ?) 8B 54 24 44 83 E0 07" },
+    wall = { 0x17B, "56 B9 ? ? ? ? E8 ? ? ? ? 81 A4 B5 60 51 16 00 FF F4 BE FF" },
+    slots = { { 0x2A5, "8B 5C 24 44 74 40" } },
+    building = { 0x2EB, "66 85 C0 0F 8F I(? ? ? ?) 83 FA 4F 74 ? 83 FA 55 7E ? 83 FA 59 7E ?"
+      .. " 0F BF 86 I(? ? ? ?)" },
+  },
+}
+local WALL_SIZE = 6
+local BUILDING_SIZE = 9
+-- Building record fields, from the owner field
+game.BUILDING_TYPE = -4
+-- The building state's records start 0x14 into it; the owner is at 0xD6 of a record.
+local STATE_TO_OWNER = 0x14 + 0xD6
+
+-- The construction charge reads a building type's cost row of five ints: "eax = type * 10 / mov
+-- edx, [eax*2 + stone] / mov ecx, [eax*2 + wood] / mov ebx, [eax*2 + iron] / eax = type * 20 / ...
+-- / mov edx, [eax + pitch] / mov eax, [eax + gold]".
+local COSTS = "8D 04 B6 03 C0 8B 94 00 I(? ? ? ?) 8B 8C 00 I(? ? ? ?) 8B 9C 00 I(? ? ? ?) 03 C0 83 3D"
+  .. " ? ? ? ? 06 89 54 24 1C 8B 90 I(? ? ? ?) 8B 80 I(? ? ? ?)"
+game.COST_ROW = 20
+
+-- processResourceGain(slot, resource, amount), a thiscall on the building state: gold is added to
+-- the player's goods array, other goods only into a store with room (0 when refused).
+local GAIN = "83 EC 0C 53 55 8B 6C 24 18 56 8B 74 24 20 57 56 8B D9 55 89 5C 24 18 E8 ? ? ? ? 8B 7C 24 28"
+  .. " 3B C7 0F 8C ? ? ? ? 85 FF 7E ? 56 8B CB E8 ? ? ? ? 83 F8 28 89 44 24 28 75 ? 69 ED 7D 0E 00 00"
+  .. " 03 EE 01 3C AD I(? ? ? ?)"
+local GOODS = 0x4D0 -- PlayerData's goods array
+
+-- processResourceLoss(slot, resource, amount, 0), a thiscall on the building state: takes the amount
+-- from the player's stores of the resource, at most what they hold, and from the goods array; gold
+-- (store kind 0x28) only from the goods array. Its head, up to "... sub [eax*4 + goods], edx".
+local LOSS = "83 EC 10 8B 54 24 18 85 D2 89 0C 24 C7 44 24 08 00 00 00 00 0F 84 ? ? ? ? 83 3D ? ? ? ? 06"
+  .. " 75 ? 83 7C 24 20 00 0F 85 ? ? ? ? 8B 44 24 14 8B 4C 24 1C 69 C0 7D 0E 00 00 03 C2 29 0C 85"
+  .. " ? ? ? ? 8D 04 85 ? ? ? ? 83 C4 10 C2 10 00 52 E8 ? ? ? ? 83 F8 28 89 44 24 0C 75 ? 83 7C 24"
+  .. " 20 00 0F 85 ? ? ? ? 8B 44 24 14 69 C0 7D 0E 00 00 03 C2 8B 54 24 1C 29 14 85 I(? ? ? ?)"
+
+-- The theft event's message: "push voice / mov ecx, texts / jne / ... push 0xE / push 0xC9 / call
+-- getText / push eax / mov ecx, eventMessages / call showEventMessage". showEventMessage(text, video,
+-- voice), a thiscall, shows the text in the message line with the video and the voice (both copied,
+-- "" for none) and keeps the text's address.
+local MESSAGE = "68 I(? ? ? ?) B9 ? ? ? ? 75 0B 8B 15 ? ? ? ? 52 6A 10 EB 08 A1 ? ? ? ? 50 6A 0E"
+  .. " 68 C9 00 00 00 E8 ? ? ? ? 50 B9 I(? ? ? ?) E8"
+local MESSAGE_CALL = 0x2F
+
+-- A map's invasion (event kind 1) in scenarioEvents. Its record's side field is its troops' side, 0
+-- European (the editor's "Crusader.") and 1 Arab ("Arabian."); it picks the warning, and the invading
+-- slot is side + 2.
+-- The wave's owner: "mov cl, [ebp + side] / imul edx, edx, 0x39 / add cl, 2 / ... / mov [eax + owners], cl",
+-- with ebp the record.
+local WAVE_OWNER = "8A 8D I(? ? ? ?) 6B D2 39 80 C1 02"
+local WAVE_OWNER_SIZE = 6
+-- For each unit row: "mov edx, [esp + record] / mov ecx, [edx + side] / ... / add ecx, 2 / push ecx /
+-- shl eax, 4 / mov ecx, [eax + spotY] / mov eax, [eax + spotX] / push ecx / push eax / push esi / push
+-- edx / mov ecx, tribes / call spawnUnitsIntoNewTribe / mov eax, [esp + spot] / add eax, 1": a batch of
+-- slot side + 2 spawns on one of the 50 map border tiles stored for the wave's sign post ([wave],
+-- [posts], 50 per post), as a new tribe of the slot, returned in eax, whose units have no AI behaviour.
+local INVASION_SPAWN = "8B 54 24 2C 8B 8A I(? ? ? ?) 8B 94 8C 8C 00 00 00 8B 6C 24 24 8D 42 01 89 84 8C 8C"
+  .. " 00 00 00 A1 I(? ? ? ?) 8B 04 85 I(? ? ? ?) 6B C0 32 03 44 24 28 6A 00 55 6A 00 57 83 C1 02 51"
+  .. " C1 E0 04 8B 88 I(? ? ? ?) 8B 80 I(? ? ? ?) 51 50 56 52 B9 I(? ? ? ?) E8 ? ? ? ? 8B 44 24 28 83 C0 01"
+local BATCH_OWNER = 0x38
+local BATCH_OWNER_SIZE = 7
+local SPOT_LOAD = 0x3F
+local SPOT_SIZE = 12
+local SPAWNED = 0x59
+local SPAWNED_SIZE = 7
+-- After the rows: "mov ecx, [wave] / mov eax, [ecx*4 + posts] / shl eax, 4 / mov edx, [eax + postY] /
+-- mov eax, [eax + postX] / push edx / push eax / mov ecx" points the warning at the sign post.
+local INVASION_POST = "8B 0D I(? ? ? ?) 8B 04 8D I(? ? ? ?) C1 E0 04 8B 90 I(? ? ? ?) 8B 80 I(? ? ? ?) 52 50 B9"
+-- An AI's approach tile to its enemy's keep: "movsx ecx, word [eax*2 + tileY] / ... / lea ecx, [ecx +
+-- ecx*2] / sub eax, [ecx*4 + rowStart] / mov edi, ebp / ... / shl edi, 4 / mov [edi + approachX], eax"
+-- turns the tile into x/y and stores them at approachX + slot*16, which is the x/y of sign post
+-- slot - 1. Only the post's tile, 8 bytes after its x, stays the post's.
+local APPROACH_TILE = "0F BF 0C 45 I(? ? ? ?) 89 8E ? ? ? ? 89 86 ? ? ? ? 8D 0C 49 2B 04 8D I(? ? ? ?) 8B FD"
+  .. " 89 86 ? ? ? ? C1 E7 04 89 87 I(? ? ? ?)"
+local POST_TILE = 8
+
+-- The tribes' update, for each active tribe (ecx the tribe, edx its owner, ebx -1): "cmp [edx*4 +
+-- networkIDs], ebx / jne own / cmp [syncMode], 0 / jne own / movsx ecx, word [ecx + kind] / add ecx,
+-- -2 / cmp ecx, 0x1D / ja": only in a single-player scenario does a tribe of a slot without a network
+-- ID reach the switch that hands a wave's tribes (bandits, invasions) to the waves' controller.
+local TRIBE_TICK = "39 1C 95 ? ? ? ? 75 ? 83 3D I(? ? ? ?) 00 75 ? 0F BF 49 42 83 C1 FE 83 F9 1D 77"
+local TRIBE_TICK_TEST = 9
+local TRIBE_TICK_SIZE = 9
+-- The waves' controller, every tick for each wave whose owner isn't slot 1: "imul eax, eax, player
+-- size / cmp byte [esi + active], bl / mov dword [eax + attackTarget], 1 / je": the owner attacks slot 1.
+local WAVE_TARGET = "69 C0 I(? ? ? ?) 38 9E I(? ? ? ?) C7 80 I(? ? ? ?) 01 00 00 00 0F 84"
+local WAVE_TARGET_SIZE = 22
+local ATTACK_TARGET = 0x2BD8
+
+-- The AI's routines, thiscall on the AI state. Its routine that spawns units into its attack ends
+-- with "push 0x14 / jmp / push 0x11 / push eax / mov ecx, aiState / call addUnitToItsTribe":
+-- addUnitToItsTribe(unit, behaviour) sets the unit's AI behaviour and adds it to that behaviour's
+-- smallest tribe.
+local AI_ATTACK_SPAWN = "6A 14 EB 02 6A 11 50 B9 I(? ? ? ?) E8"
+local AI_ATTACK_ADD = 0xC
+-- A recruit by the AI's purpose for it: "cmp ecx, 1 / jne / push eax / mov ecx, edi / call raider /
+-- jmp / cmp ecx, 2 / jne / mov edx, [esp + behaviour] / push edx / push eax / mov ecx, edi / call
+-- addUnitToItsTribe": purpose 1 makes it a raider (behaviour 2), purpose 2 an attacker.
+local AI_RECRUIT = "83 F9 01 75 ? 50 8B CF E8 ? ? ? ? EB ? 83 F9 02 75 ? 8B 54 24 18 52 50 8B CF E8"
+local AI_RECRUIT_RAID, AI_RECRUIT_ADD = 0x8, 0x1C
+-- A tunneler of the AI back into its tribe: "test ax, ax / je / movsx ecx, ax / push ecx / push edi /
+-- mov ecx, tribes / call removeUnitFromTribe / push 15 / push edi / mov ecx, ebx / call
+-- addUnitToItsTribe".
+local AI_RETRIBE = "66 85 C0 74 ? 0F BF C8 51 57 B9 I(? ? ? ?) E8 ? ? ? ? 6A 0F 57 8B CB E8"
+local AI_RETRIBE_REMOVE, AI_RETRIBE_ADD = 0xF, 0x19
+-- A tribe's members: "push esi / push ebx / mov ecx, edi / call getUnitIDForIndexInTribe / imul eax,
+-- eax, unit size / lea ecx, [eax + state] / movzx eax, word [ecx] / add esi, 1 / cmp ax, 1 / je".
+local TRIBE_MEMBER = "56 53 8B CF E8 ? ? ? ? 69 C0 90 04 00 00 8D 88 ? ? ? ? 0F B7 01 83 C6 01 66 3D 01"
+  .. " 00 74"
+local TRIBE_MEMBER_CALL = 4
+-- addUnitToItsTribe's head: "... imul eax, eax, unit size / movsx edx, word [eax + owner] / ... / imul
+-- esi, esi, player size / cmp dword [esi + aiType], 0 / je / ... / mov word [eax + behaviour], si".
+local AI_ADD_HEAD = "56 57 8B 7C 24 0C 8B C7 69 C0 90 04 00 00 0F BF 90 I(? ? ? ?) 8B F2 69 F6 F4 39 00 00"
+  .. " 83 BE I(? ? ? ?) 00 74 ? 8B 74 24 10 56 57 52 66 89 B0 I(? ? ? ?)"
+-- The AI's attack recruit: "cmp eax, 2 / jne / push ebp / mov ecx, edi / call
+-- randomlySelectAttackUnitTypeToRecruit / push eax / push ebp / mov ecx, edi / mov [esp + 0x20], eax /
+-- call getUnitTypeForUnitBehaviourType".
+local AI_ATTACK_RECRUIT = "83 F8 02 75 17 55 8B CF E8 ? ? ? ? 50 55 8B CF 89 44 24 20 E8"
+local AI_ATTACK_ROLE, AI_ATTACK_TYPE = 0x8, 0x15
+-- randomlySelectAttackUnitTypeToRecruit's head: "... mov eax, [esi + aiType] / ... / mov eax,
+-- required / mov [eax], edi / add eax, 8 / cmp eax": it clears, then marks, the roles the AI needs
+-- now in its table of { behaviour, required } pairs.
+local AI_ROLES_HEAD = "56 8B 74 24 08 69 F6 F4 39 00 00 8B 86 I(? ? ? ?) 85 C0 75 09 B8 14 00 00 00 5E C2"
+  .. " 04 00 53 8B 9E ? ? ? ? 55 57 8D 50 FF 33 FF B8 I(? ? ? ?) 89 38 83 C0 08 3D"
+game.UNIT_SIZE = 0x490
+-- Unit fields
+game.UNIT_TYPE = 0x8E
+game.UNIT_OWNER = 0x96
+game.UNIT_BEHAVIOUR = 0x42A
+-- PlayerData fields: the AI character (0 for a human) and the AI's attack role counts, an int per
+-- behaviour from 10
+game.AI_TYPE = 0x2300
+game.ROLE_COUNTS = 0x2BA8
+-- An AI character's settings, from the AI state
+game.AI_SETTINGS_SIZE = 0x2A4
+
+-- The build menu's pictures. commitBuildingAvailability walks the availability table, one entry of
+-- 40 bytes per building of a map's availability list (the keeps first), ended by -1: "cmp dword
+-- [table], -1 / lea edi, [ebp + 1] / je". An entry holds a text id, then the ids of up to 9 build menu
+-- buttons. A button whose item draws a picture has its index in the picture table, 28 bytes an
+-- entry starting with the gm and the frame: "mov ecx, [edx*4 + pictures] / mov edx, [ecx*4 +
+-- firstFrames] / lea eax, [edx + eax - 1] / shl eax, 4 / movsx ecx, word [eax + frameSizes]", with
+-- edx the index * 7: frame f of gm g is 16 bytes at (firstFrames[g] + f - 1) * 16, width first.
+local AVAILABILITY = "83 3D I(? ? ? ?) FF 8D 7D 01 0F 84"
+local PICTURES = "8B 0C 95 I(? ? ? ?) 8B 14 8D I(? ? ? ?) 8D 44 02 FF C1 E0 04 0F BF 88 I(? ? ? ?)"
+
 local function plain(aob)
   return (aob:gsub("I%(", ""):gsub("%)", ""))
 end
@@ -106,6 +311,70 @@ function game.checkPlayers(b)
       or lord ~= b.players + game.LORD_ID then
     error("the players' records are not where the defeat check reads them", 0)
   end
+end
+
+---The lord's death in a scenario and its credit to its killer outside one, as `b.lordDeath`; an
+---error when not found or not reading the unit's owner and attacker.
+function game.bindLordDeath(b)
+  local site, scenarioAttacker, localSlot, attacker, owner = extract(LORD_DEATH)
+  if attacker - owner ~= UNIT_ATTACKER - game.UNIT_OWNER or scenarioAttacker ~= attacker then
+    error("the lord's death doesn't read the unit's owner and attacker", 0)
+  end
+  b.lordDeath = { scenario = site + LORD_DEATH_SCENARIO, credit = site + LORD_DEATH_CREDIT,
+    owner = owner, localSlot = localSlot }
+end
+
+---In a single-player scenario and in sync mode 99, the dword of `killers` (slots 0-8) of a killed
+---lord's slot becomes its attacking slot, the one the game credits with the kill.
+function game.installLordDeath(b, killers)
+  local death = b.lordDeath
+  core.insertCode(death.scenario, LORD_DEATH_SCENARIO_SIZE, { core.AssemblyLambda([[
+    movsx eax, ax
+    push ecx
+    movsx ecx, word [esi + owner]
+    mov dword [ecx*4 + killers], eax
+    pop ecx
+    cmp eax, dword [localSlot]
+  ]], { owner = death.owner, killers = killers, localSlot = death.localSlot }) })
+  core.insertCode(death.credit, LORD_DEATH_SIZE, { core.AssemblyLambda([[
+    cmp dword [syncMode], 99
+    jne near done
+    mov dword [ebx*4 + killers], edi
+  done:
+    mov edx, ebx
+    imul edx, edx, playerSize
+  ]], { syncMode = b.syncMode, killers = killers, playerSize = game.PLAYER_SIZE }) })
+end
+
+---The tick's reset of the Fair's field, checked against the field the popularity update reads; an
+---error when not found or when they differ.
+function game.bindFair(b)
+  local head, slotOne = extract(TICK_RESET)
+  local field = at(head + FAIR_RESET.offset, FAIR_RESET.aob)
+  local _, read = extract(FAIR_READ)
+  if (slotOne + field) & 0xFFFFFFFF ~= read + game.PLAYER_SIZE then
+    error("the tick's reset doesn't clear the Fair's field of the popularity update", 0)
+  end
+  b.fairReset = head + FAIR_RESET.offset + FAIR_RESET.write
+  b.fairField = field & 0xFFFFFFFF -- negative: the assembler takes it as a 32-bit value
+end
+
+---The tick's reset gives the Fair's field of each slot 1-8 its dword at `kept` (slot 1 first)
+---instead of 0, and sets the slot's byte at `seen` (slot 1 first) when performers set the field (to
+---1) since the last tick.
+function game.installFair(b, kept, seen)
+  core.insertCode(b.fairReset, FAIR_RESET_SIZE, { core.AssemblyLambda([[
+    push eax
+    mov eax, 8
+    sub eax, ebp
+    cmp dword [edx + fair], 1
+    jne near reset
+    mov byte [eax + seen], 1
+  reset:
+    mov eax, dword [eax*4 + kept]
+    mov dword [edx + fair], eax
+    pop eax
+  ]], { fair = b.fairField, kept = kept, seen = seen }) })
 end
 
 ---skirmishEnd's winner write; an error when not found or not matching `b`.
@@ -277,6 +546,311 @@ function game.installQuitDialog(b, ended)
     jge near quit
   done:
   ]], { ended = ended, mapKind = core.readInteger(b.quitDialog + 2), quit = b.quitDialogTarget }) })
+end
+
+---The damage routines' destructions, the cost table and the resource gain, as `b.pillage`; an error
+---when one is not found or they don't agree with each other and with `b`.
+function game.bindPillage(b)
+  local p = { sites = {} }
+  for _, routine in ipairs(DAMAGE) do
+    local head = core.AOBScan(plain(routine.head))
+    local wallOwner = at(head + routine.owner[1], routine.owner[2])
+    at(head + routine.wall[1], routine.wall[2])
+    for _, slot in ipairs(routine.slots) do
+      at(head + slot[1], slot[2])
+    end
+    local site = head + routine.building[1]
+    local jump, owner = at(site, routine.building[2])
+    if (p.wallOwner and wallOwner ~= p.wallOwner) or (p.owner and owner ~= p.owner) then
+      error("the damage routines don't read the same owners", 0)
+    end
+    p.wallOwner, p.owner = wallOwner, owner
+    if routine.state then
+      p.state = at(head + routine.state[1], routine.state[2])
+    end
+    p.sites[#p.sites + 1] = { routine = routine, wall = head + routine.wall[1], building = site,
+      alive = (site + BUILDING_SIZE + jump) & 0xFFFFFFFF }
+  end
+  if p.state + STATE_TO_OWNER ~= p.owner then
+    error("the damage routines' buildings are not the building state's records", 0)
+  end
+  local _, stone, wood, iron, pitch, gold = extract(COSTS)
+  if stone ~= wood + 4 or iron ~= wood + 8 or pitch ~= wood + 12 or gold ~= wood + 16 then
+    error("the cost table is not five ints per type", 0)
+  end
+  p.costs = wood
+  local gain, goods = extract(GAIN)
+  if goods ~= b.players + GOODS then
+    error("the resource gain doesn't use the players' goods", 0)
+  end
+  p.gain = core.exposeCode(gain, 4, CallingConvention.THISCALL)
+  b.pillage = p
+end
+
+---The resource loss, as `b.take(slot, resource, amount)`; an error when not found, not using the
+---players' goods, or without the building state of `b.pillage`.
+function game.bindTake(b)
+  local loss, goods = extract(LOSS)
+  if goods ~= b.players + GOODS or b.pillage == nil then
+    error("the resource loss doesn't use the players' goods and the building state", 0)
+  end
+  local take, state = core.exposeCode(loss, 5, CallingConvention.THISCALL), b.pillage.state
+  b.take = function(slot, resource, amount) take(state, slot, resource, amount, 0) end
+end
+
+---The event message, as `b.say(text)`: shows the UTF-8 text in the message line with the theft
+---event's voice; an error when not found.
+function game.bindMessage(b)
+  local site, voice, messages = extract(MESSAGE)
+  local show = core.exposeCode(callTarget(site + MESSAGE_CALL), 4, CallingConvention.THISCALL)
+  local noVideo = core.allocate(1, true)
+  local shown = {} -- text -> its address in the game's encoding, kept for the message line
+  b.say = function(text)
+    local address = shown[text]
+    if address == nil then
+      local encoded = modules.textResourceModifier:TransformText(text)
+      address = core.allocate(#encoded + 1, true)
+      core.writeString(address, encoded)
+      shown[text] = address
+    end
+    show(messages, address, noVideo, voice)
+  end
+end
+
+---While the byte `active` is set, calls `routines.building` as a building is destroyed (ebx the
+---attacking slot, esi its record offset), and `routines.wall` as a wall tile is (eax its owner, edx
+---the attacking slot). The routines keep every register.
+function game.installPillage(b, active, routines)
+  local p = b.pillage
+  for _, site in ipairs(p.sites) do
+    local r = site.routine
+    core.insertCode(site.wall, WALL_SIZE, { core.AssemblyLambda(string.format([[
+    cmp byte [active], 0
+    je near done
+    push eax
+    push edx
+    movzx eax, byte [%s + %s + wallOwner]
+    and eax, 7
+    inc eax
+    mov edx, dword [esp + attacker + 8]
+    call near wall
+    pop edx
+    pop eax
+  done:
+    ]], r.tile, r.map), { active = active, wallOwner = p.wallOwner, attacker = r.attacker,
+      wall = routines.wall }) }, nil, "after")
+    core.insertCode(site.building, BUILDING_SIZE, { core.AssemblyLambda([[
+    test ax, ax
+    jg near alive
+    cmp byte [active], 0
+    je near done
+    call near building
+  done:
+    ]], { active = active, alive = site.alive, building = routines.building }) })
+  end
+end
+
+---The invasion's owner, spawn and sign post, as `b.invasion`; an error when not found or not
+---agreeing.
+function game.bindInvasion(b)
+  local spawn, side, wave, posts, spotY, spotX, tribes = extract(INVASION_SPAWN)
+  local owner, ownerSide = extract(WAVE_OWNER)
+  local _, postWave, postPosts, _, postX = extract(INVASION_POST)
+  if postWave ~= wave or postPosts ~= posts or ownerSide ~= side then
+    error("the invasion's owner, spawn and sign post don't read the same wave and record", 0)
+  end
+  b.invasion = {
+    owner = owner, batchOwner = spawn + BATCH_OWNER, spot = spawn + SPOT_LOAD,
+    spawned = spawn + SPAWNED, side = side, wave = wave, posts = posts, spotX = spotX, spotY = spotY,
+    postX = postX, tribes = tribes,
+  }
+end
+
+---While the byte `events` is set in sync mode 99, calls `resolve` (ebp the record; it keeps every
+---register) as an invasion's wave gets its owner, and the wave and every batch belong to the slot in
+---the dword `slot` instead of side + 2 when it isn't 0.
+function game.installInvasionOwner(b, events, slot, resolve)
+  local v = b.invasion
+  core.insertCode(v.owner, WAVE_OWNER_SIZE, { core.AssemblyLambda([[
+    mov cl, byte [ebp + side]
+    cmp byte [events], 0
+    je near done
+    cmp dword [syncMode], 99
+    jne near done
+    call near resolve
+    cmp dword [slot], 0
+    je near done
+    mov cl, byte [slot]
+    sub cl, 2
+  done:
+  ]], { side = v.side, events = events, syncMode = b.syncMode, slot = slot, resolve = resolve }) })
+  core.insertCode(v.batchOwner, BATCH_OWNER_SIZE, { core.AssemblyLambda([[
+    add ecx, 2
+    cmp byte [events], 0
+    je near done
+    cmp dword [syncMode], 99
+    jne near done
+    cmp dword [slot], 0
+    je near done
+    mov ecx, dword [slot]
+  done:
+    push ecx
+    shl eax, 4
+  ]], { events = events, syncMode = b.syncMode, slot = slot }) })
+end
+
+---While the byte `events` is set in sync mode 99, an invasion's units spawn on its sign post's tile;
+---an error when the approach tile code doesn't write the sign posts' x/y.
+function game.installInvasionSpot(b, events)
+  local v = b.invasion
+  local _, tileY, rowStart, approachX = extract(APPROACH_TILE)
+  if approachX + 16 ~= v.postX then
+    error("the AI's approach tile doesn't share the sign posts' x/y", 0)
+  end
+  core.insertCode(v.spot, SPOT_SIZE, { core.AssemblyLambda([[
+    cmp byte [events], 0
+    je near border
+    cmp dword [syncMode], 99
+    jne near border
+    mov eax, dword [wave]
+    mov eax, dword [eax*4 + posts]
+    shl eax, 4
+    mov eax, dword [eax + postTile]
+    movsx ecx, word [eax*2 + tileY]
+    push ecx
+    lea ecx, [ecx + ecx*2]
+    sub eax, dword [ecx*4 + rowStart]
+    pop ecx
+    jmp near done
+  border:
+    mov ecx, dword [eax + spotY]
+    mov eax, dword [eax + spotX]
+  done:
+  ]], { events = events, syncMode = b.syncMode, wave = v.wave, posts = v.posts,
+    postTile = v.postX + POST_TILE, tileY = tileY, rowStart = rowStart, spotX = v.spotX,
+    spotY = v.spotY }) })
+end
+
+---The tribes' update's scenario test and the waves' controller's target, as `b.waves`; an error when
+---not found or not reading the sync mode and players of `b`.
+function game.bindWaves(b)
+  local site, syncMode = extract(TRIBE_TICK)
+  if syncMode ~= b.syncMode then
+    error("the tribes' update doesn't read the sync mode of the game tick", 0)
+  end
+  local target, size, active, attackTarget = extract(WAVE_TARGET)
+  if size ~= game.PLAYER_SIZE or attackTarget ~= b.players + ATTACK_TARGET then
+    error("the waves' controller doesn't set the owner's attack target", 0)
+  end
+  local test = site + TRIBE_TICK_TEST
+  b.waves = { test = test, own = test + TRIBE_TICK_SIZE + core.readByte(test + 8), target = target,
+    active = active }
+end
+
+---While the byte `events` is set in sync mode 99, a tribe of a slot 1-8 that no AI runs goes on as
+---in a single-player scenario, so the waves' controller leads a map event's bandits and invasions,
+---and an AI that owns a wave keeps its own attack target.
+function game.installWaves(b, events)
+  core.insertCode(b.waves.target, WAVE_TARGET_SIZE, { core.AssemblyLambda([[
+    imul eax, eax, playerSize
+    cmp byte [events], 0
+    je near pin
+    cmp dword [syncMode], 99
+    jne near pin
+    cmp dword [eax + aiType], 0
+    jne near done
+  pin:
+    mov dword [eax + attackTarget], 1
+  done:
+    cmp byte [esi + active], bl
+  ]], { events = events, syncMode = b.syncMode, playerSize = game.PLAYER_SIZE,
+    aiType = b.players + game.AI_TYPE, attackTarget = b.players + ATTACK_TARGET, active = b.waves.active }) })
+  core.insertCode(b.waves.test, TRIBE_TICK_SIZE, { core.AssemblyLambda([[
+    cmp dword [syncMode], 0
+    je near done
+    cmp byte [events], 0
+    je near own
+    cmp dword [syncMode], 99
+    jne near own
+    test edx, edx
+    je near own
+    push edx
+    imul edx, edx, playerSize
+    cmp dword [edx + aiType], 0
+    pop edx
+    je near done
+  own:
+    jmp near ownPath
+  done:
+  ]], { events = events, syncMode = b.syncMode, playerSize = game.PLAYER_SIZE,
+    aiType = b.players + game.AI_TYPE, ownPath = b.waves.own }) })
+end
+
+---The AI's routines to give a unit its role, as `b.ai`; an error when not found or not agreeing
+---with `b`.
+function game.bindInvasionAI(b)
+  local attackSpawn, aiState = extract(AI_ATTACK_SPAWN)
+  local add = callTarget(attackSpawn + AI_ATTACK_ADD)
+  local recruit = core.AOBScan(AI_RECRUIT)
+  local retribe, tribes = extract(AI_RETRIBE)
+  if callTarget(recruit + AI_RECRUIT_ADD) ~= add or callTarget(retribe + AI_RETRIBE_ADD) ~= add
+      or tribes ~= b.invasion.tribes then
+    error("the AI's recruits, tunnelers and attack spawns don't use the same routines", 0)
+  end
+  local owner, aiType, behaviour = at(add, AI_ADD_HEAD)
+  local units = owner - game.UNIT_OWNER
+  if aiType ~= b.players + game.AI_TYPE or behaviour ~= units + game.UNIT_BEHAVIOUR then
+    error("the AI's units and players are not where addUnitToItsTribe reads them", 0)
+  end
+  local member = callTarget(core.AOBScan(plain(TRIBE_MEMBER)) + TRIBE_MEMBER_CALL)
+  local attackRecruit = core.AOBScan(AI_ATTACK_RECRUIT)
+  local needs = callTarget(attackRecruit + AI_ATTACK_ROLE)
+  local needsType, required = at(needs, AI_ROLES_HEAD)
+  if needsType ~= aiType then
+    error("the AI's attack roles don't read the players' AI character", 0)
+  end
+  local typeCall, typeOf = attackRecruit + AI_ATTACK_TYPE, {}
+  local convention = CallingConvention.THISCALL
+  b.ai = {
+    state = aiState, tribes = tribes, units = units, required = required,
+    needs = core.exposeCode(needs, 2, convention),
+    -- The recruit's call target is read at each use: other modules route it after startup.
+    recruitType = function(player, behaviour)
+      local target = callTarget(typeCall)
+      typeOf[target] = typeOf[target] or core.exposeCode(target, 3, convention)
+      return typeOf[target](aiState, player, behaviour)
+    end,
+    add = core.exposeCode(add, 3, convention),
+    raid = core.exposeCode(callTarget(recruit + AI_RECRUIT_RAID), 2, convention),
+    remove = core.exposeCode(callTarget(retribe + AI_RETRIBE_REMOVE), 3, convention),
+    member = core.exposeCode(member, 3, convention),
+  }
+end
+
+---While the byte `events` is set in sync mode 99, calls `supply` after each batch of an invasion
+---spawns, with eax its tribe. `supply` keeps every register.
+function game.installInvasionSupply(b, events, supply)
+  core.insertCode(b.invasion.spawned, SPAWNED_SIZE, { core.AssemblyLambda([[
+    cmp byte [events], 0
+    je near native
+    cmp dword [syncMode], 99
+    jne near native
+    test eax, eax
+    je near native
+    call near supply
+  native:
+    mov eax, dword [esp + 0x28]
+    add eax, 1
+  ]], { events = events, syncMode = b.syncMode, supply = supply }) })
+end
+
+---The availability, picture and frame tables of the build menu, as `b.pictures`; an error when one is
+---not found.
+function game.bindPictures(b)
+  local _, availability = extract(AVAILABILITY)
+  local _, pictures, firstFrames, frameSizes = extract(PICTURES)
+  b.pictures = { availability = availability, pictures = pictures, firstFrames = firstFrames,
+    frameSizes = frameSizes }
 end
 
 return game
