@@ -96,6 +96,28 @@ local function restored(saved)
   return slots
 end
 
+---Checks a pillage rule as the game reads it, without game state: the compiled rule or nil, and
+---`report(where, problem)` for each part that can't be read; an empty `structures` is reported too.
+function pillage.check(value, report)
+  if type(value) == "table" and (type(value.structures) ~= "table" or #value.structures == 0) then
+    report("pillage.structures", "at least one structure is needed")
+  end
+  return compile(value, report)
+end
+
+---The build cost of the structure `name` in the game's cost table now, as { wood, stone, iron, pitch,
+---gold }, or nil when the table isn't bound or `name` is not a structure.
+function pillage.cost(name)
+  local types = pillage.STRUCTURES[name]
+  if b == nil or b.pillage == nil or (types == nil and name ~= pillage.WALLS) then return nil end
+  local parts = {}
+  for index = 1, #RESOURCES do
+    parts[index] = types and math.max(core.readInteger(b.pillage.costs + types[1] * game.COST_ROW + (index - 1) * 4), 0)
+      or WALL_COST[index] / QUARTERS
+  end
+  return { wood = parts[1], stone = parts[2], iron = parts[3], pitch = parts[4], gold = parts[5] }
+end
+
 ---Sets the game's pillage rule (JSON, or nil for none) and its saved carry; returns the carry to
 ---keep in the game's state, or nil.
 function pillage.set(value, saved, report)

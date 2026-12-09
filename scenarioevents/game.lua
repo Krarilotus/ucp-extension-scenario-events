@@ -253,6 +253,16 @@ game.ROLE_COUNTS = 0x2BA8
 -- An AI character's settings, from the AI state
 game.AI_SETTINGS_SIZE = 0x2A4
 
+-- The build menu's pictures. commitBuildingAvailability walks the availability table, one entry of
+-- 40 bytes per building of a map's availability list (the keeps first), ended by -1: "cmp dword
+-- [table], -1 / lea edi, [ebp + 1] / je". An entry holds a text id, then the ids of up to 9 build menu
+-- buttons. A button whose item draws a picture has its index in the picture table, 28 bytes an
+-- entry starting with the gm and the frame: "mov ecx, [edx*4 + pictures] / mov edx, [ecx*4 +
+-- firstFrames] / lea eax, [edx + eax - 1] / shl eax, 4 / movsx ecx, word [eax + frameSizes]", with
+-- edx the index * 7: frame f of gm g is 16 bytes at (firstFrames[g] + f - 1) * 16, width first.
+local AVAILABILITY = "83 3D I(? ? ? ?) FF 8D 7D 01 0F 84"
+local PICTURES = "8B 0C 95 I(? ? ? ?) 8B 14 8D I(? ? ? ?) 8D 44 02 FF C1 E0 04 0F BF 88 I(? ? ? ?)"
+
 local function plain(aob)
   return (aob:gsub("I%(", ""):gsub("%)", ""))
 end
@@ -832,6 +842,15 @@ function game.installInvasionSupply(b, events, supply)
     mov eax, dword [esp + 0x28]
     add eax, 1
   ]], { events = events, syncMode = b.syncMode, supply = supply }) })
+end
+
+---The availability, picture and frame tables of the build menu, as `b.pictures`; an error when one is
+---not found.
+function game.bindPictures(b)
+  local _, availability = extract(AVAILABILITY)
+  local _, pictures, firstFrames, frameSizes = extract(PICTURES)
+  b.pictures = { availability = availability, pictures = pictures, firstFrames = firstFrames,
+    frameSizes = frameSizes }
 end
 
 return game

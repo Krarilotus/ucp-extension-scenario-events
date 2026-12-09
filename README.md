@@ -40,6 +40,18 @@ The rules and their state are kept in saves and replays through Map Extensions. 
 
 The format is described in [schemas/rules.schema.json](schemas/rules.schema.json).
 
+## For editors
+
+An extension that edits rules checks them with `checkRules(rules)`: it returns the problems the game would report for the rules' `pillage`, as a list of `{ where, problem }`, including an empty `structures`, and reads no game state. `buildingCost(name)` gives a pillage structure's build cost in the game's cost table now (`{ wood, stone, iron, pitch, gold }`), `buildingNames()` the buildings of a map's building availability in the game's order.
+
+The editor components run in the LuaJIT state of `ui` 1.1.0 and are loaded with `require("ucp/modules/scenario-events/editor/<name>")`:
+
+- `pillage.create{ group, x, y, width, height, rule, onChange }` adds the pillage panel to a `ui` control group: *No pillage* or *Set for this mission*, the rule as a sentence, the share, who receives it, and the structures as the build menu's tabs with the game's pictures. Hovering a building shows what it pays at the share. `onChange(rule)` gets the rule after each change, `nil` for no pillage, and `panel:set(rule)` shows another rule. Names the panel doesn't show stay in the rule.
+- `players.create{ group, x, y, width, indent, texts, value, default, onChange }` adds the player picker in two rows, the first from `indent`: roles and colours mix freely; teams and other parts are kept as written until the author drops them.
+- `pictures.of(name)` and `pictures.draw(name, x, y, width, height)` give and draw a building's build menu picture, read from the game in Crusader and Extreme.
+
+The texts follow the game language (English, German, French or Spanish).
+
 ## Requirements
 
 UCP3 framework 3.0.8 or later, Map Extensions 1.2.3 or later and Text Resource Modifier 0.3.0 or later.
