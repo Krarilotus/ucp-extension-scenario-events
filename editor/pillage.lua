@@ -156,8 +156,6 @@ function Panel:refresh()
     end
     self.tabs.options[i].text = string.format(texts.tab_count, texts["tab_" .. tab.key], ticked, total)
   end
-  local tabName = texts["tab_" .. self.tab.key]
-  self.tickAll.text, self.clear.text = string.format(texts.tick_all, tabName), string.format(texts.clear, tabName)
   self.tickAll.disabled, self.clear.disabled = not set, not set
   self.otherChip.text = self.other and string.format(texts.other, self.other) or ""
   self.otherChip.disabled = self.other == nil
@@ -245,9 +243,9 @@ function pillage.create(params)
     end
     panel:changed()
   end }), { x = x + 254, y = y, width = 160, height = ROW })
-  panel.tickAll = group:add(C:createButton({ text = "", onClick = function() panel:tickTab(true) end }),
+  panel.tickAll = group:add(C:createButton({ text = texts.tick_all, onClick = function() panel:tickTab(true) end }),
     { x = x + width - 290, y = y, width = 170, height = ROW })
-  panel.clear = group:add(C:createButton({ text = "", onClick = function() panel:tickTab(false) end }),
+  panel.clear = group:add(C:createButton({ text = texts.clear, onClick = function() panel:tickTab(false) end }),
     { x = x + width - 116, y = y, width = 116, height = ROW })
   y = y + ROW + GAP
 
