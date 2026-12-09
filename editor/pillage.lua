@@ -54,7 +54,7 @@ local function amount(value)
   return (string.format("%.2f", value):gsub("0+$", ""):gsub("%.$", ""))
 end
 
--- A tile: the building's picture, a box and its name; a click ticks it.
+-- A tile: the building's picture with a box on its corner and its name under it; a click ticks it.
 local Tile = {}
 Tile.__index = Tile
 
@@ -62,8 +62,8 @@ function Tile:draw(x, y, width, height, hovered)
   pictures.draw(self.name, x, y, width, PICTURE_HEIGHT)
   self.box.checked = self.panel.ticked[self.name] == true
   self.box.disabled = self.panel.choice.value ~= "set"
-  self.box:draw(x, y + PICTURE_HEIGHT + 2, BOX, BOX, hovered)
-  self.label:draw(x + BOX + 4, y + PICTURE_HEIGHT + 4, width - BOX - 4, height - PICTURE_HEIGHT - 4)
+  self.box:draw(x + 2, y + 2, BOX, BOX, hovered)
+  self.label:draw(x + 2, y + PICTURE_HEIGHT + 4, width - 4, height - PICTURE_HEIGHT - 4)
   if hovered then self.panel.group:showInfo(self.panel:pays(self.name)) end
 end
 
@@ -272,7 +272,7 @@ function pillage.create(params)
         local tile = panel.tiles[name]
         if tile == nil then
           tile = setmetatable({ panel = panel, name = name, box = C:createCheckbox({ text = "" }),
-            label = C:createLabel({ text = texts["building_" .. name] or name, lines = 2 }) }, Tile)
+            label = C:createLabel({ text = texts["building_" .. name] or name, lines = 2, align = 1 }) }, Tile)
           panel.tiles[name] = tile
         end
         pane:target(tile, rowX + column * TILE_WIDTH, top, TILE_WIDTH - 4, rowY + TILE_HEIGHT - top - 2)
