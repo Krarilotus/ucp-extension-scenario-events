@@ -55,11 +55,13 @@ local function amount(value)
 end
 
 -- A tile: the building's picture with a box on its corner and its name under it; a click ticks it.
+-- The rule's walls are stone wall tiles and show the stone wall's picture.
 local Tile = {}
 Tile.__index = Tile
+local PICTURE_OF = { walls = "stone_wall" }
 
 function Tile:draw(x, y, width, height, hovered)
-  pictures.draw(self.name, x, y, width, PICTURE_HEIGHT)
+  pictures.draw(PICTURE_OF[self.name] or self.name, x, y, width, PICTURE_HEIGHT)
   self.box.checked = self.panel.ticked[self.name] == true
   self.box.disabled = self.panel.choice.value ~= "set"
   self.box:draw(x + 2, y + 2, BOX, BOX, hovered)
@@ -233,10 +235,7 @@ function pillage.create(params)
     panel.pane.first = 0
     panel:refresh()
   end })
-  local tabWidth = math.floor((width - 5 * 4) / 6)
-  for i, option in ipairs(panel.tabs.options) do
-    group:add(option, { x = x + (i - 1) * (tabWidth + 4), y = y, width = tabWidth, height = ROW })
-  end
+  group:addRow(panel.tabs.options, { x = x, y = y, width = width, height = ROW })
   y = y + ROW + GAP
   group:add(C:createLabel({ text = texts.keeps, dim = true }), { x = x, y = y + 6, width = 250, height = LINE })
   panel.otherChip = group:add(C:createButton({ text = "", info = texts.other_info, onClick = function()

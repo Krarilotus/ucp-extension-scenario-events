@@ -14,7 +14,7 @@ local SHOWN = {}
 for _, name in ipairs(players.ROLES) do SHOWN[name] = true end
 for _, name in ipairs(players.COLORS) do SHOWN[name] = true end
 
-local ROW, GAP, ROLE_WIDTH = 30, 4, 112
+local ROW, GAP, ROLES_WIDTH = 30, 4, 460
 local SHIELD_WIDTH, SHIELD_ROW, SHIELD_GAP = 40, 36, 2
 
 local Picker = {}
@@ -80,12 +80,13 @@ function players.create(params)
     toggles = {}, kept = {} }, Picker)
   local texts = params.texts
   local indent = params.indent or 0
+  local roles = {}
   for i, name in ipairs(players.ROLES) do
-    picker.toggles[name] = params.group:add(C:createCheckbox({ text = texts["role_" .. name],
-      onChange = function() changed(picker) end }),
-      { x = params.x + indent + (i - 1) * (ROLE_WIDTH + GAP), y = params.y, width = ROLE_WIDTH, height = ROW })
+    roles[i] = C:createCheckbox({ text = texts["role_" .. name], onChange = function() changed(picker) end })
+    picker.toggles[name] = roles[i]
   end
-  local left = params.x + indent + #players.ROLES * (ROLE_WIDTH + GAP)
+  params.group:addRow(roles, { x = params.x + indent, y = params.y, width = ROLES_WIDTH, height = ROW }, { gap = GAP })
+  local left = params.x + indent + ROLES_WIDTH + GAP
   picker.mixed = params.group:add(C:createButton({ text = "", onClick = function()
     picker.kept = {}
     changed(picker)
