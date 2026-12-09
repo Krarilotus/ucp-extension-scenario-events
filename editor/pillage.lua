@@ -192,7 +192,7 @@ end
 ---pillage rule, nil for none). `params.onChange(rule)` gets the rule after each change, nil for no
 ---pillage.
 function pillage.create(params)
-  texts = texts or SE.editorTexts(nil)
+  texts = texts or remote.interface.modules.ui.texts(nil, "scenario-events", "editor.")
   local group, x, width = params.group, params.x, params.width
   local panel = setmetatable({ group = group, onChange = params.onChange, paysCache = {}, tiles = {},
     percent = DEFAULT_PERCENT, structures = {} }, Panel)

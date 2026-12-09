@@ -1,8 +1,9 @@
--- The player picker of the editors: role and colour toggles that mix freely, and a chip for the parts
--- of a selector the picker can't show (a team, "them", an unknown name or a duplicate), which are
--- kept as written until the author drops them. Runs in ui's LuaJIT state.
+-- The player picker of the editors: role toggles and the game's colour shields that mix freely, and a
+-- chip for the parts of a selector the picker can't show (a team, "them", an unknown name or a
+-- duplicate), which are kept as written until the author drops them. Runs in ui's LuaJIT state.
 
 local C = api.ui.Controls
+local pictures = require("ucp/modules/scenario-events/editor/pictures")
 
 local players = {}
 
@@ -14,6 +15,7 @@ for _, name in ipairs(players.ROLES) do SHOWN[name] = true end
 for _, name in ipairs(players.COLORS) do SHOWN[name] = true end
 
 local ROW, GAP, ROLE_WIDTH = 30, 4, 112
+local SHIELD_WIDTH, SHIELD_ROW, SHIELD_GAP = 40, 36, 2
 
 local Picker = {}
 Picker.__index = Picker
@@ -69,9 +71,10 @@ local function changed(picker)
   if picker.onChange then picker.onChange(value) end
 end
 
----Adds a picker to `params.group` at `params.x`, `params.y` (two rows, `params.width` wide, the first
----row from `params.indent`) showing `params.value`; `params.default` is the value an absent selector
----means; `params.texts` the editor texts. `params.onChange(value)` gets the new selector.
+---Adds a picker to `params.group` at `params.x`, `params.y` (`params.width` wide, in two rows from
+---`params.indent`: the roles, then the colour shields; the colour names across the whole width when a
+---shield isn't found) showing `params.value`; `params.default` is the value an absent selector means;
+---`params.texts` the editor texts. `params.onChange(value)` gets the new selector.
 function players.create(params)
   local picker = setmetatable({ texts = params.texts, default = params.default, onChange = params.onChange,
     toggles = {}, kept = {} }, Picker)
@@ -87,18 +90,28 @@ function players.create(params)
     picker.kept = {}
     changed(picker)
   end }), { x = left, y = params.y, width = params.x + params.width - left, height = ROW })
-  local colorWidth = math.floor((params.width - (#players.COLORS - 1) * GAP) / #players.COLORS)
+  local shields = true
+  for _, name in ipairs(players.COLORS) do
+    if pictures.shield(name) == nil then shields = false end
+  end
+  local colorX, colorWidth = params.x + indent, SHIELD_WIDTH
+  if not shields then
+    colorX, colorWidth = params.x, math.floor((params.width - (#players.COLORS - 1) * GAP) / #players.COLORS)
+  end
   for i, name in ipairs(players.COLORS) do
     picker.toggles[name] = params.group:add(C:createCheckbox({ text = texts["color_" .. name],
+      info = shields and texts["color_" .. name] or nil,
+      picture = shields and function(x, y, width, height) pictures.drawShield(name, x, y, width, height) end or nil,
       onChange = function() changed(picker) end }),
-      { x = params.x + (i - 1) * (colorWidth + GAP), y = params.y + ROW + GAP, width = colorWidth, height = ROW })
+      { x = colorX + (i - 1) * (colorWidth + GAP), y = params.y + ROW + SHIELD_GAP, width = colorWidth,
+        height = shields and SHIELD_ROW or ROW })
   end
   picker:set(params.value)
   return picker
 end
 
 ---The height of a picker.
-players.HEIGHT = 2 * ROW + GAP
+players.HEIGHT = ROW + SHIELD_GAP + SHIELD_ROW
 
 ---`value` (a selector) in words: "you", "your allies and blue".
 function players.words(value, texts, default)

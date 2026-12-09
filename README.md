@@ -47,10 +47,10 @@ An extension that edits rules checks them with `checkRules(rules)`: it returns t
 The editor components run in the LuaJIT state of `ui` 1.1.0 and are loaded with `require("ucp/modules/scenario-events/editor/<name>")`:
 
 - `pillage.create{ group, x, y, width, height, rule, onChange }` adds the pillage panel to a `ui` control group: *No pillage* or *Set for this mission*, the rule as a sentence, the share, who receives it, and the structures as the build menu's tabs with the game's pictures. Hovering a building shows what it pays at the share. `onChange(rule)` gets the rule after each change, `nil` for no pillage, and `panel:set(rule)` shows another rule. Names the panel doesn't show stay in the rule.
-- `players.create{ group, x, y, width, indent, texts, value, default, onChange }` adds the player picker in two rows, the first from `indent`: roles and colours mix freely; teams and other parts are kept as written until the author drops them.
-- `pictures.of(name)` and `pictures.draw(name, x, y, width, height)` give and draw a building's build menu picture, read from the game in Crusader and Extreme.
+- `players.create{ group, x, y, width, indent, texts, value, default, onChange }` adds the player picker in two rows from `indent`: the roles, and the game's colour shields under them; roles and colours mix freely. Teams and other parts are kept as written until the author drops them.
+- `pictures.of(name)` and `pictures.draw(name, x, y, width, height)` give and draw a building's build menu picture, `pictures.shield(color)` and `pictures.drawShield(color, x, y, width, height)` a player colour's shield, read from the game's build menu in Crusader and Extreme. A shield that isn't found turns the picker's colours into names, with one WARNING.
 
-The texts follow the game language (English, German, French or Spanish).
+The texts follow the game language (English, German, French or Spanish), through `ui`'s `texts`.
 
 ## Requirements
 

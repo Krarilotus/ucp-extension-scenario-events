@@ -4,7 +4,6 @@ local invasion = require("scenarioevents.invasion")
 local pillage = require("scenarioevents.pillage")
 local players = require("scenarioevents.players")
 local session = require("scenarioevents.session")
-local texts = require("scenarioevents.texts")
 
 ---Runs `install`; on failure logs an ERROR naming `feature` and returns false.
 local function apply(feature, install, ...)
@@ -167,10 +166,6 @@ return {
   buildingPictureTables = function(self)
     return pictureTables
   end,
-  ---The editor texts in the game language, by key.
-  editorTexts = function(self)
-    return texts()
-  end,
 }, {
-  proxy = { ignored = { "playerFacts", "checkRules", "buildingCost", "buildingNames", "buildingPictureTables", "editorTexts" } },
+  proxy = { ignored = { "playerFacts", "checkRules", "buildingCost", "buildingNames", "buildingPictureTables" } },
 }
