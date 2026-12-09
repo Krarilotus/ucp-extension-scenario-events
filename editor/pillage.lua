@@ -45,7 +45,7 @@ local texts = nil
 local costs = {}
 
 local function cost(name)
-  if costs[name] == nil then costs[name] = SE.buildingCost(nil, name) or false end
+  if costs[name] == nil then costs[name] = SE:buildingCost(name) or false end
   return costs[name] or nil
 end
 
@@ -192,7 +192,7 @@ end
 ---pillage rule, nil for none). `params.onChange(rule)` gets the rule after each change, nil for no
 ---pillage.
 function pillage.create(params)
-  texts = texts or remote.interface.modules.ui.texts(nil, "scenario-events", "editor.")
+  texts = texts or remote.interface.modules.ui:texts("scenario-events", "editor.")
   local group, x, width = params.group, params.x, params.width
   local panel = setmetatable({ group = group, onChange = params.onChange, paysCache = {}, tiles = {},
     percent = DEFAULT_PERCENT, structures = {} }, Panel)

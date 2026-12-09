@@ -27,7 +27,7 @@ local firstFrames, frameSizes = nil, nil
 
 local function read()
   byName, byColor = {}, {}
-  local tables = SE.buildingPictureTables(nil)
+  local tables = SE:buildingPictureTables()
   if tables == nil then return end
   local picture = ffi.cast("int32_t *", tables.pictures)
   firstFrames = ffi.cast("int32_t *", tables.firstFrames)
@@ -49,7 +49,7 @@ local function read()
     i = i + 1
   end
   local availability = ffi.cast("int32_t *", tables.availability)
-  for index, name in ipairs(SE.buildingNames(nil)) do
+  for index, name in ipairs(SE:buildingNames()) do
     if name then
       for _, found in ipairs({ placed, fixed }) do
         for button = 1, BUTTONS do
