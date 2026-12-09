@@ -73,7 +73,8 @@ end
 
 local function load()
   if byName == nil then
-    local ok, err = pcall(read)
+    -- an error without a message gets the call that raised it
+    local ok, err = xpcall(read, function(e) return e or debug.traceback("no error message", 2) end)
     if not ok then
       byName, byColor = {}, {}
       log(ERROR, "Building pictures in the editors are off: " .. tostring(err))
