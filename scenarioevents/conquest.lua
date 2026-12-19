@@ -9,20 +9,23 @@
 -- are kept in the game's saves.
 --
 -- Limits, from your first conquest on (the build menu, the barracks and the mercenary post are yours):
---   `recruit` "lord": you recruit only the troops the lords you conquered recruit in their AI
---   character's settings (its unit fields; engineers, laddermen, tunnelers and assassins when its
---   attack maximum of them is above 0), and `recruit_extra`. The barracks and the mercenary post offer
---   only these, of the troops the map offers; the recruit command recruits no other.
+--   `recruit` "lord": you recruit only the troops `recruit_lords` lists for the lords you conquered,
+--   and `recruit_extra`. The barracks and the mercenary post offer only these, of the troops the map
+--   offers; the recruit command recruits no other.
+--   `recruit_lords`: per lord (the AI character, as `LORDS` names it), its `troops` and `engines`.
+--   Your conquest of the lord makes its engines available in the map's building availability.
 --   `building_limits` true: you own at most as many buildings of each pillage structure name as you
---   owned after the conquest, plus `building_extra`; destroyed ones can be built again. The map's
---   building availability shows a building at its limit as not available, and the place command
---   doesn't place it. It is updated before each placement and each day.
--- A later conquest adds its lord's troops and raises a limit to what you own after it. Saves keep
--- the limits.
+--   owned after the conquest, plus `building_owned_extra` for a kind you owned ("unlimited": no
+--   limit for it), plus `building_extra`; destroyed ones can be built again. The map's building
+--   availability shows a building at its limit as not available, and the place command doesn't
+--   place it. It is updated before each placement and each day.
+-- A later conquest adds its lord's troops and engines and raises a limit to what you own after it.
+-- Saves keep the limits; the game's saves keep the building availability.
 --
 -- Rule: { "players": selector (who can conquer; "you"), "castles": whole number from 1 (1),
--- "recruit": "lord", "recruit_extra": [ troop names ], "building_limits": true,
--- "building_extra": { structure name: whole number from 0 } }.
+-- "recruit": "lord", "recruit_extra": [ troop names ], "recruit_lords": { lord: { "troops":
+-- [ troop names ], "engines": [ engine names ] } }, "building_limits": true, "building_owned_extra":
+-- whole number from 0 or "unlimited", "building_extra": { structure name: whole number from 0 } }.
 
 local buildings = require("scenarioevents.buildings")
 local game = require("scenarioevents.game")
@@ -39,17 +42,21 @@ conquest.TROOPS = {
   fire_throwers = 76, tunnelers = 5, laddermen = 29, engineers = 30, monks = 37,
 }
 local EURO, MERCENARY, OFFERED = 22, 70, 7
--- AI character settings, an int each: the fields holding a unit type it recruits (sortie, digging,
--- defence, raid and attack units), and the attack maxima of the units it recruits by count.
-local UNIT_FIELDS = { 84, 86, 88, 97, 98, 99, 100, 101, 102, 103, 104, 107, 108, 109, 110, 111, 112, 113, 114,
-  144, 146, 151, 154, 157, 159, 162, 163, 164, 165 }
-local COUNT_FIELDS = { [143] = 30, [148] = 73, [149] = 29, [150] = 5 }
-local CHARACTERS = 20
+-- The AI characters; PlayerData's AI type of a lord is its character + 1.
+conquest.LORDS = { "rat", "snake", "pig", "wolf", "saladin", "caliph", "sultan", "richard", "frederick",
+  "phillip", "wazir", "emir", "nizar", "sheriff", "marshal", "abbot" }
+local IS_LORD = {}
+for _, name in ipairs(conquest.LORDS) do IS_LORD[name] = true end
+conquest.ENGINES = { catapult = true, trebuchet = true, siege_tower = true, battering_ram = true,
+  portable_shield = true, mangonel = true, ballista = true, fire_ballista = true }
 -- The limited buildings: a pillage structure name and its index in the map's building availability.
-local LIMITED = {}
+local LIMITED, AVAILABILITY = {}, {}
 for index, name in ipairs(buildings) do
+  if name then AVAILABILITY[name] = index - 1 end
   if name and pillage.STRUCTURES[name] then LIMITED[name] = index - 1 end
 end
+-- The limit of a kind that `building_owned_extra` "unlimited" frees.
+local UNLIMITED = 0x7FFFFFFF
 
 local b = nil
 local flags = nil  -- { conquest, recruits, forbidden, places }: what the game code reads
@@ -76,7 +83,7 @@ local function compile(value, report)
     return nil
   end
   local result = { castles = castles, players = selector, recruit = value.recruit == "lord", troops = {},
-    limits = value.building_limits == true, extra = {} }
+    limits = value.building_limits == true, extra = {}, owned = 0 }
   if value.recruit ~= nil and not result.recruit then report("conquest.recruit", "it is \"lord\"") end
   if value.building_limits ~= nil and type(value.building_limits) ~= "boolean" then
     report("conquest.building_limits", "it is true or false")
@@ -90,6 +97,45 @@ local function compile(value, report)
       result.troops[name] = true
     else
       report("conquest.recruit_extra", string.format("'%s' is not a troop name", tostring(name)))
+    end
+  end
+  local lords = value.recruit_lords
+  if lords ~= nil and type(lords) ~= "table" then
+    report("conquest.recruit_lords", "it is an object of lords, each with troops and engines")
+  end
+  result.lords = {}
+  for lord, entry in pairs(type(lords) == "table" and lords or {}) do
+    local where = "conquest.recruit_lords." .. tostring(lord)
+    if not IS_LORD[lord] then
+      report(where, "it is not a lord's name")
+    elseif type(entry) ~= "table" then
+      report(where, "it is an object with troops and engines")
+    else
+      local own = { troops = {}, engines = {} }
+      for _, name in ipairs(type(entry.troops) == "table" and entry.troops or {}) do
+        if conquest.TROOPS[name] then
+          own.troops[#own.troops + 1] = name
+        else
+          report(where .. ".troops", string.format("'%s' is not a troop name", tostring(name)))
+        end
+      end
+      for _, name in ipairs(type(entry.engines) == "table" and entry.engines or {}) do
+        if conquest.ENGINES[name] then
+          own.engines[#own.engines + 1] = name
+        else
+          report(where .. ".engines", string.format("'%s' is not an engine name", tostring(name)))
+        end
+      end
+      result.lords[lord] = own
+    end
+  end
+  local owned = value.building_owned_extra
+  if owned ~= nil then
+    local count = owned == "unlimited" and UNLIMITED or math.tointeger(owned)
+    if result.limits and count ~= nil and count >= 0 then
+      result.owned = count
+    else
+      report("conquest.building_owned_extra", "it is a whole number from 0 or \"unlimited\", with building_limits")
     end
   end
   extra = value.building_extra
@@ -186,21 +232,17 @@ local function writeRecruits()
   core.writeByte(flags.recruits, 1)
 end
 
----The troop names the AI character of `slot` recruits in its settings.
-local function lordTroops(slot)
-  local character = players.read(slot, game.AI_TYPE)
-  if character < 1 or character >= CHARACTERS then return {} end
-  local settings = b.recruits.ai + character * game.AI_SETTINGS_SIZE
-  local units = {}
-  for _, field in ipairs(UNIT_FIELDS) do units[core.readInteger(settings + 4 * field)] = true end
-  for field, unit in pairs(COUNT_FIELDS) do
-    if core.readInteger(settings + 4 * field) > 0 then units[unit] = true end
-  end
-  local names = {}
-  for name, unit in pairs(conquest.TROOPS) do
-    if units[unit] then names[#names + 1] = name end
-  end
-  return names
+---The rule's entry for the lord of `slot` ({ troops, engines }), empty when it has none.
+local function lordEntry(slot)
+  local name = conquest.LORDS[players.read(slot, game.AI_TYPE) - 1]
+  return name and rule.lords[name] or { troops = {}, engines = {} }
+end
+
+---Makes `engines` available in the map's building availability.
+local function allowEngines(engines)
+  if #engines == 0 then return end
+  for _, name in ipairs(engines) do core.writeSmallInteger(b.limits.list + 2 * AVAILABILITY[name], 1) end
+  b.limits.commit(b.limits.mapState)
 end
 
 ---The buildings of the structure `name` that `slot` owns.
@@ -275,7 +317,10 @@ local function limit(troops)
       end
     end
     for name in pairs(LIMITED) do
-      limits.buildings[name] = math.max(limits.buildings[name] or 0, owned(you, name) + (rule.extra[name] or 0))
+      local count = owned(you, name)
+      local limit = count > 0 and rule.owned == UNLIMITED and UNLIMITED
+        or count + (count > 0 and rule.owned or 0) + (rule.extra[name] or 0)
+      limits.buildings[name] = math.max(limits.buildings[name] or 0, limit)
     end
     core.writeByte(flags.places, 1)
     conquest.refresh()
@@ -295,6 +340,7 @@ function conquest.set(value, saved, savedLimits, report)
     end
     if rule.recruit and not b.recruits then report("conquest.recruit", "conquest recruits are off") end
     if rule.limits and not b.limits then report("conquest.building_limits", "conquest building limits are off") end
+    if next(rule.lords) and not b.limits then report("conquest.recruit_lords", "conquest building limits are off") end
     if rule.recruit or rule.limits then limits = restoredLimits(savedLimits) end
   end
   if flags then
@@ -360,9 +406,12 @@ local function conquer(loser)
   for _, slot in ipairs(rule.players(players.localSlot())) do
     if slot == winner then
       counts[winner] = counts[winner] + 1
-      local troops = rule.recruit and b.recruits and lordTroops(loser) or {}
+      local lord = lordEntry(loser)
       transfer(loser, winner)
-      if limits and winner == players.localSlot() then limit(troops) end
+      if winner == players.localSlot() then
+        if limits then limit(lord.troops) end
+        if b.limits then allowEngines(lord.engines) end
+      end
       return
     end
   end

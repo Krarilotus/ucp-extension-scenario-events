@@ -161,7 +161,7 @@
           "minimum": 1
         },
         "recruit": {
-          "description": "lord: from your first conquest on, you recruit only the troops the lords you conquered recruit in their AI character's settings, and recruit_extra; of the troops the map offers.",
+          "description": "lord: from your first conquest on, you recruit only the troops recruit_lords lists for the lords you conquered, and recruit_extra; of the troops the map offers.",
           "enum": [
             "lord"
           ]
@@ -192,9 +192,95 @@
             ]
           }
         },
+        "recruit_lords": {
+          "description": "Per lord (the AI character: rat, snake, pig, wolf, saladin, caliph, sultan, richard, frederick, phillip, wazir, emir, nizar, sheriff, marshal, abbot): the troops you recruit with recruit lord after conquering it, and the engines its conquest makes available.",
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "rat",
+              "snake",
+              "pig",
+              "wolf",
+              "saladin",
+              "caliph",
+              "sultan",
+              "richard",
+              "frederick",
+              "phillip",
+              "wazir",
+              "emir",
+              "nizar",
+              "sheriff",
+              "marshal",
+              "abbot"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "troops": {
+                "description": "With recruit lord: the troops you recruit after conquering this lord.",
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "archers",
+                    "crossbowmen",
+                    "spearmen",
+                    "pikemen",
+                    "macemen",
+                    "swordsmen",
+                    "knights",
+                    "arabian_bows",
+                    "slaves",
+                    "slingers",
+                    "assassins",
+                    "horse_archers",
+                    "arabian_swordsmen",
+                    "fire_throwers",
+                    "tunnelers",
+                    "laddermen",
+                    "engineers",
+                    "monks"
+                  ]
+                }
+              },
+              "engines": {
+                "description": "The engines your conquest of this lord makes available.",
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "catapult",
+                    "trebuchet",
+                    "siege_tower",
+                    "battering_ram",
+                    "portable_shield",
+                    "mangonel",
+                    "ballista",
+                    "fire_ballista"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
         "building_limits": {
-          "description": "From your first conquest on, you own at most as many buildings of each kind as you owned after it, plus building_extra; destroyed ones can be built again. Walls are not limited.",
+          "description": "From your first conquest on, you own at most as many buildings of each kind as you owned after it, plus building_owned_extra for a kind you owned, plus building_extra; destroyed ones can be built again. Walls are not limited.",
           "type": "boolean"
+        },
+        "building_owned_extra": {
+          "description": "With building_limits: buildings you can own beyond the limit of each kind you owned after the conquest, or unlimited for no limit on these kinds; 0 when left out.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "enum": [
+                "unlimited"
+              ]
+            }
+          ]
         },
         "building_extra": {
           "description": "With building_limits: buildings of a kind you can own beyond the limit.",

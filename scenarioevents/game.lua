@@ -513,15 +513,14 @@ function game.installBuildingLimits(b, active, refresh)
     skip = l.skip, syncMode = b.syncMode }) })
 end
 
----The barracks' and the mercenary post's troops, the recruit command and the AI characters'
----settings, as `b.recruits`; an error when not found or not in the map's state of `b`.
+---The barracks' and the mercenary post's troops and the recruit command, as `b.recruits`; an error
+---when not found or not in the map's state of `b`.
 function game.bindRecruits(b)
   local _, euro, mercenary = extract(TROOPS)
   if euro ~= b.mapAndTime + EURO_TROOPS or mercenary ~= b.mapAndTime + MERCENARY_TROOPS then
     error("the troops the barracks offer are not in the map's state", 0)
   end
-  local _, aiState = extract(AI_ATTACK_SPAWN)
-  b.recruits = { euro = euro, mercenary = mercenary, recruit = core.AOBScan(RECRUIT), ai = aiState }
+  b.recruits = { euro = euro, mercenary = mercenary, recruit = core.AOBScan(RECRUIT) }
 end
 
 ---While the byte `active` is set, the recruit command recruits no unit whose type has a byte other than
