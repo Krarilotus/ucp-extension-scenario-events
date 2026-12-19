@@ -44,11 +44,12 @@ The format is described in [schemas/rules.schema.json](schemas/rules.schema.json
 
 ## For editors
 
-An extension that edits rules checks them with `checkRules(rules)`: it returns the problems the game would report for the rules' `pillage`, as a list of `{ where, problem }`, including an empty `structures`, and reads no game state. `buildingCost(name)` gives a pillage structure's build cost in the game's cost table now (`{ wood, stone, iron, pitch, gold }`), `buildingNames()` the buildings of a map's building availability in the game's order.
+An extension that edits rules checks them with `checkRules(rules)`: it returns the problems the game would report for the rules' `pillage` and `conquest`, as a list of `{ where, problem }`, including an empty `structures`, and reads no game state. `buildingCost(name)` gives a pillage structure's build cost in the game's cost table now (`{ wood, stone, iron, pitch, gold }`), `buildingNames()` the buildings of a map's building availability in the game's order.
 
 The editor components run in the LuaJIT state of `ui` 1.1.0 and are loaded with `require("ucp/modules/scenario-events/editor/<name>")`:
 
 - `pillage.create{ group, x, y, width, height, rule, onChange }` adds the pillage panel to a `ui` control group: *No pillage* or *Set for this mission*, the rule as a sentence, the share, who receives it, and the structures as the build menu's tabs with the game's pictures. Hovering a building shows what it pays at the share. `onChange(rule)` gets the rule after each change, `nil` for no pillage, and `panel:set(rule)` shows another rule. Names the panel doesn't show stay in the rule.
+- `conquest.create{ group, x, y, width, rule, onChange }` adds the conquest panel, `conquest.HEIGHT` high: *No conquest* or *Set for this mission*, the rule as a sentence, who conquers and the castles per player. `onChange(rule)` gets the rule after each change, `nil` for no conquest, and `panel:set(rule)` shows another rule.
 - `players.create{ group, x, y, width, indent, texts, value, default, onChange }` adds the player picker in two rows from `indent`: the roles, and the game's colour shields under them; roles and colours mix freely. Teams and other parts are kept as written until the author drops them.
 - `pictures.of(name)` and `pictures.draw(name, x, y, width, height)` give and draw a building's build menu picture, `pictures.shield(color)` and `pictures.drawShield(color, x, y, width, height)` a player colour's shield, read from the game's build menu in Crusader and Extreme. A shield that isn't found turns the picker's colours into names, with one WARNING.
 

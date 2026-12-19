@@ -148,7 +148,7 @@ return {
   holds = function(self, condition, where)
     return session.holds(condition, where or "condition")
   end,
-  ---The problems the game would report for the `pillage` of `rules` (a rules object, as
+  ---The problems the game would report for the `pillage` and `conquest` of `rules` (a rules object, as
   ---registerMissionRules gives it), as a list of { where, problem }, empty when there are none. It
   ---reads and changes no game state.
   checkRules = function(self, rules)
@@ -158,6 +158,7 @@ return {
       report("rules", "an object is needed")
     else
       pillage.check(rules.pillage, report)
+      conquest.check(rules.conquest, report)
     end
     return problems
   end,

@@ -51,6 +51,10 @@ local function restored(saved)
   return slots
 end
 
+---Checks a conquest rule as the game reads it, without game state: the compiled rule or nil, and
+---`report(where, problem)` for each part that can't be read.
+conquest.check = compile
+
 ---Sets the game's conquest rule (JSON, or nil for none) and its saved counts; returns the counts to
 ---keep in the game's state, or nil.
 function conquest.set(value, saved, report)
