@@ -105,6 +105,24 @@ local CHANGE_BUILDINGS = "8B 54 24 08 55 56 8B 74 24 0C 57 33 ED 8D 81 I(? ? ? ?
   .. " 00 00 66 83 78 FA 02 75 23 0F BF 28 3B EE 75 1A 33 ED 66 89 10 39 2D I(? ? ? ?) BF 01 00 00 00 74"
   .. " 0A 89 90 32 FF FF FF EB 02 33 ED 05 2C 03 00 00 83 E9 01 75 CC 3B FD 0F 8E ? ? ? ? 8B C6 69 C0 F4"
   .. " 39 00 00 8B B8 I(? ? ? ?)"
+-- killUnits(slot), destroyPlayerCompletely's first call: "push esi / mov esi, 1 / cmp [ecx], esi / ... /
+-- lea eax, [ecx + byte 0x32C of unit 1]": units 1 up to the count at the start of the units' state.
+local KILL_UNITS = "56 BE 01 00 00 00 39 31 8B D6 7E ? 55 57 8B 7C 24 10 8D 81 I(? ? ? ?) EB"
+local KILL_UNITS_CALL = 0xB
+local UNIT_STALKED = 0x32C
+-- The move order's check of each unit of the group: "cmp word [eax + goToRallyPoint], 0 / mov word [eax +
+-- held], 0 / jne held / cmp word [eax + selectable], 0 / jne": a unit with goToRallyPoint set stays out
+-- of the move. A unit gets it as it becomes active and clears it in its first state; an AI's orders
+-- replace that state, so the AI's troops keep it.
+local MOVE_CHECK = "66 83 B8 I(? ? ? ?) 00 66 C7 80 ? ? ? ? 00 00 75 0A 66 83 B8 ? ? ? ? 00 75 0B"
+game.UNIT_RALLY = 0xB0
+-- SetFlagEntityColor(), cdecl: each active flag entity (kinds 10-13) gets its owner as its colour, "mov
+-- ecx, kind of entity 1 / ... / movsx eax, word [ecx + 2] / mov [ecx - 0x22], eax". The change of
+-- ownership gives flags their new owner and leaves their colour.
+local FLAG_COLOURS = "B9 I(? ? ? ?) C7 05 ? ? ? ? ? ? 00 00 BA 02 00 00 00 66 39 51 FE 75 22 0F B7 01 66 3D 0A"
+  .. " 00 74 12 66 3D 0B 00 74 0C 66 3D 0C 00 74 06 66 3D 0D 00 75 07 0F BF 41 02 89 41 DE 81 C1 E8 00 00"
+  .. " 00 81 F9 ? ? ? ? 7C CA C3"
+local ENTITY_KIND = 0x126 -- of entity 1, from the entities' state
 -- PlayerData's main building entries (keep first), as updatePrimaryBuildingPlayerDataReferences reads
 -- them: { building id, ... } each
 game.KEEP = 0x94
@@ -391,9 +409,20 @@ function game.bindConquest(b)
       or keep ~= b.players + game.KEEP then
     error("the change of ownership doesn't move the players' buildings and keep entries", 0)
   end
+  local records = b.lordDeath.owner - game.UNIT_OWNER
+  local firstUnit = at(callTarget(destroy + KILL_UNITS_CALL), KILL_UNITS)
+  local _, rally = extract(MOVE_CHECK)
+  if firstUnit ~= records - units + game.UNIT_SIZE + UNIT_STALKED or rally ~= records + game.UNIT_RALLY then
+    error("the units the lord's death clears are not those the lord's death and the move order read", 0)
+  end
+  local flagColours, firstKind = extract(FLAG_COLOURS)
+  if firstKind ~= entities + ENTITY_KIND then
+    error("the flags' colours are not set on the entities the lord's death clears", 0)
+  end
   b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state,
-    owners = buildings + STATE_TO_OWNER,
-    change = core.exposeCode(change, 3, CallingConvention.THISCALL) }
+    owners = buildings + STATE_TO_OWNER, units = units, records = records,
+    change = core.exposeCode(change, 3, CallingConvention.THISCALL),
+    flagColours = core.exposeCode(flagColours, 0, CallingConvention.CDECL) }
 end
 
 ---While the byte `active` is set in sync mode 99, calls `conquer` (esi the slot of the dead lord; it
