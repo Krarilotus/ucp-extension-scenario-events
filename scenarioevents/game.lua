@@ -393,7 +393,7 @@ function game.bindConquest(b)
   end
   b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state,
     owners = buildings + STATE_TO_OWNER,
-    change = core.exposeCode(change, 2, CallingConvention.THISCALL) }
+    change = core.exposeCode(change, 3, CallingConvention.THISCALL) }
 end
 
 ---While the byte `active` is set in sync mode 99, calls `conquer` (esi the slot of the dead lord; it
