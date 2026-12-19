@@ -1,12 +1,12 @@
 -- Conquest: when a player the rule names kills an enemy lord in a skirmish, that lord's castle becomes
 -- theirs instead of crumbling. The game's own change of ownership gives them its active buildings,
 -- walls, moat, units (the lady and the jester leave), tribes and entities; the goods and gold of its
--- stores join theirs. Troops the AI gave a role lose the rally flag the AI's orders left them, so they
--- take move orders, and flags take their new owner's colour. Their own keep, campfire, stockpile,
--- granary and other main buildings stay theirs; where they have none, the conquered one takes its
--- place. A conqueror with a keep doesn't get the dead lord's keep: it crumbles with the rest the game
--- destroys (buildings not finished). Each player conquers at most `castles` castles; later kills end
--- as in the game. Counts are kept in the game's saves.
+-- stores join theirs. Its units lose the hold the AI's orders left them, so they take move orders, and
+-- flags take their new owner's colour. Their own keep, campfire, stockpile, granary and other main
+-- buildings stay theirs; where they have none, the conquered one takes its place. A conqueror with a
+-- keep doesn't get the dead lord's keep: it crumbles with the rest the game destroys (buildings not
+-- finished). Each player conquers at most `castles` castles; later kills end as in the game. Counts
+-- are kept in the game's saves.
 --
 -- Rule: { "players": selector (who can conquer; "you"), "castles": whole number from 1 (1) }.
 
@@ -85,13 +85,10 @@ local function transfer(loser, winner)
   local keep = players.read(loser, game.KEEP)
   local parked = keep > 0 and players.read(winner, game.KEEP) > 0
   if parked then core.writeSmallInteger(c.owners + keep * game.BUILDING_RECORD, 0) end
-  local troops = {}
+  local moved = {}
   for id = 1, core.readInteger(c.units) - 1 do
     local unit = c.records + id * game.UNIT_SIZE
-    if core.readSmallInteger(unit + game.UNIT_OWNER) == loser
-        and core.readSmallInteger(unit + game.UNIT_BEHAVIOUR) ~= 0 then
-      troops[#troops + 1] = unit
-    end
+    if core.readSmallInteger(unit + game.UNIT_OWNER) == loser then moved[#moved + 1] = unit end
   end
   local own = {}
   for index = 0, game.ENTRIES - 1 do
@@ -100,9 +97,9 @@ local function transfer(loser, winner)
   end
   c.change(c.state, loser, winner)
   for address, bytes in pairs(own) do core.writeBytes(address, bytes) end
-  for _, unit in ipairs(troops) do
+  for _, unit in ipairs(moved) do
     if core.readSmallInteger(unit + game.UNIT_OWNER) == winner then
-      core.writeSmallInteger(unit + game.UNIT_RALLY, 0)
+      core.writeSmallInteger(unit + game.UNIT_HELD, 0)
     end
   end
   c.flagColours()
