@@ -1,3 +1,4 @@
+local conquest = require("scenarioevents.conquest")
 local game = require("scenarioevents.game")
 local invasion = require("scenarioevents.invasion")
 local pillage = require("scenarioevents.pillage")
@@ -32,6 +33,7 @@ local function enable(config)
     fairKept = core.allocate(4 * players.MAX, true),
     fairSeen = core.allocate(players.MAX, true),
     pillage = core.allocate(1, true),
+    conquest = core.allocate(1, true),
     invasionOwner = core.allocate(4, true),
     killers = core.allocate(4 * (players.MAX + 1), true),
   }
@@ -86,6 +88,13 @@ local function enable(config)
   end) then
     pillage.bind(bindings, flags.pillage)
   end
+  if apply("Conquest", function()
+    if bindings.killers == nil then error("the lord killers are off", 0) end
+    game.bindConquest(bindings)
+    game.installConquest(bindings, flags.conquest, utils.createLuaFunctionWrapper(conquest.conquer))
+  end) then
+    conquest.bind(bindings, flags.conquest)
+  end
   apply("Taking goods", game.bindTake, bindings)
   apply("Event messages", game.bindMessage, bindings)
   session.bind(bindings, flags, gate)
@@ -109,7 +118,7 @@ return {
   end,
   disable = function(self, config) end,
   ---Registers `provider`, a function(kind) that returns the mission rules ({ win, lose, map_events,
-  ---events, pillage, teams }) of the game that is starting, or nil. It is asked on the first day of a game started
+  ---events, pillage, conquest, teams }) of the game that is starting, or nil. It is asked on the first day of a game started
   ---from a map, and by a save before that day; `kind` is "scenario" for a single-player scenario and
   ---"skirmish" for a skirmish. It must not change the game.
   registerMissionRules = function(self, provider)

@@ -7,7 +7,7 @@
 --
 -- Rules: { "win": rule, "lose": rule, "map_events": true or { "fair": { "players": selector,
 -- "months": n } }, "events": [ event ],
--- "pillage": pillage rule, "teams": { colour: team } },
+-- "pillage": pillage rule, "conquest": conquest rule, "teams": { colour: team } },
 -- each rule { "when": condition, "players": selector }. `players` of a win are those who win, of a
 -- lose those who lose (default "you"). When a rule holds, the game ends through the game's own end:
 -- a lose that holds wins over a win on the same day. `map_events` true or an object runs the map's
@@ -25,11 +25,13 @@
 -- action with a lasting effect gives its players that effect for `lasts` months (or the action's
 -- own length): it ends on the first day of the month `lasts` months after the visit.
 --
--- `pillage` pays players for the enemy structures they destroy (pillage.lua). `teams` puts the
+-- `pillage` pays players for the enemy structures they destroy (pillage.lua). `conquest` gives players
+-- the castles of the enemy lords they kill in a skirmish (conquest.lua). `teams` puts the
 -- players of its colours on its teams (0-8, 0 for none) on the first day, before the lords are out; saves keep
 -- the game's teams.
 
 local conditions = require("scenarioevents.conditions")
+local conquest = require("scenarioevents.conquest")
 local game = require("scenarioevents.game")
 local invasion = require("scenarioevents.invasion")
 local pillage = require("scenarioevents.pillage")
@@ -56,7 +58,8 @@ local gateInstalled = false -- the map's events can be let into a skirmish
 local state = nil   -- { version, decided, pending, rules, start, ended, fair = { since, slots },
                     -- fairSeen, fairHere,
                     -- events = { [id] = { [slot or WORLD] = { visits, due, done } } },
-                    -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } }, carry }
+                    -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } }, carry,
+                    -- conquests }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
 local reported = {}
@@ -340,6 +343,14 @@ local function setPillage(rules, saved)
   end)
 end
 
+---Sets the conquest rule of `rules`, with the counts `saved` of a loaded save.
+local function setConquest(rules, saved)
+  local rule = type(rules) == "table" and rules.conquest or nil
+  state.conquests = conquest.set(rule, saved, function(where, problem)
+    reportOnce(string.format("%s: %s; ignored", where, problem))
+  end)
+end
+
 ---Puts the players of `rules.teams` ({ colour: team 0-8 }) on their teams.
 local function setTeams(rules)
   local teams = type(rules) == "table" and rules.teams or nil
@@ -471,6 +482,7 @@ function session.reset()
   setAsking(true)
   setEvents(nil)
   setPillage(nil)
+  setConquest(nil)
 end
 
 ---A loaded save's state (decoded state.json), or nil for none.
@@ -507,6 +519,7 @@ function session.restore(saved)
   setAsking(not state.decided)
   setEvents(state.decided and state.rules or nil)
   setPillage(state.decided and state.rules or nil, saved.carry)
+  setConquest(state.decided and state.rules or nil, saved.conquests)
 end
 
 ---The provider's rules for a game of `syncMode`, or nil; false when the provider failed.
@@ -562,6 +575,7 @@ local function decide(syncMode)
   setAsking(false)
   setEvents(state.rules)
   setPillage(state.rules)
+  setConquest(state.rules)
   setTeams(state.rules)
 end
 

@@ -77,6 +77,41 @@ local LORD_DEATH_CREDIT = 0x8B
 local LORD_DEATH_SIZE = 8
 local UNIT_ATTACKER = 0x400
 
+-- The end of a lord's death outside a single-player scenario: "cmp [syncMode], 0 / je / ... / mov
+-- [ebp + LORD_KILLED_BY], ebx / call / ... / push esi / mov ecx, gameState / ... / call
+-- destroyPlayerCompletely / cmp esi, [localSlot] / jne": the lord's slot esi loses everything.
+local CONQUEST = "83 3D I(? ? ? ?) 00 0F 84 ? ? ? ? 8B 95 ? ? ? ? 8B 85 ? ? ? ? 68 F4 00 00 00 52 50"
+  .. " B9 ? ? ? ? 89 9D I(? ? ? ?) E8 ? ? ? ? 66 8B 8D ? ? ? ? 66 8B 95 ? ? ? ? 66 89 8D ? ? ? ? 56"
+  .. " B9 I(? ? ? ?) 66 C7 85 ? ? ? ? 05 00 66 89 95 ? ? ? ? E8 ? ? ? ? 3B 35 I(? ? ? ?) 0F 85"
+local CONQUEST_DESTROY = 0x5B
+-- destroyPlayerCompletely(slot), a thiscall on the game state: "push esi / mov esi, [esp + 8] / push esi /
+-- mov ecx, units / call / push esi / mov ecx, buildings / call / push esi / mov ecx, map / call / push
+-- esi / mov ecx, entities / call": kills the slot's units, crumbles its buildings, walls and entities.
+local DESTROY_HEAD = "56 8B 74 24 08 56 B9 I(? ? ? ?) E8 ? ? ? ? 56 B9 I(? ? ? ?) E8 ? ? ? ? 56 B9 I(? ? ? ?)"
+  .. " E8 ? ? ? ? 56 B9 I(? ? ? ?) E8 ? ? ? ? 5E C2 04 00"
+-- changePlayerOwnership(from, to), a thiscall on the game state: the same states give `to` the active
+-- units of `from` but its lord, lady and jester (who leave), its active buildings, tribes, walls, moat
+-- and entities.
+local CHANGE = "56 8B 74 24 0C 57 8B 7C 24 0C 56 57 B9 I(? ? ? ?) E8 ? ? ? ? 56 57 B9 I(? ? ? ?) E8 ? ? ? ?"
+  .. " 56 57 B9 ? ? ? ? E8 ? ? ? ? 56 57 B9 I(? ? ? ?) E8 ? ? ? ? 56 57 B9 I(? ? ? ?) E8 ? ? ? ?"
+  .. " 56 57 B9 I(? ? ? ?) E8 ? ? ? ? 5F 5E C2 08 00"
+local CHANGE_BUILDINGS_CALL = 0x1D
+-- Its buildings' part: "lea eax, [ecx + owner of record 1] / ... / cmp word [eax - 6], 2 / jne / movsx
+-- ebp, word [eax] / cmp ebp, esi / jne / ... / mov word [eax], dx / cmp [syncMode], ebp / ... / add eax,
+-- record size / ... / imul eax, eax, player size / mov edi, [eax + keep]": an active building of `from`
+-- becomes `to`'s, then `from`'s keep, stockpile, granary and other main building entries are copied
+-- over `to`'s and cleared.
+local CHANGE_BUILDINGS = "8B 54 24 08 55 56 8B 74 24 0C 57 33 ED 8D 81 I(? ? ? ?) 33 FF B9 ? ? ? ? 8D 9B 00 00"
+  .. " 00 00 66 83 78 FA 02 75 23 0F BF 28 3B EE 75 1A 33 ED 66 89 10 39 2D I(? ? ? ?) BF 01 00 00 00 74"
+  .. " 0A 89 90 32 FF FF FF EB 02 33 ED 05 2C 03 00 00 83 E9 01 75 CC 3B FD 0F 8E ? ? ? ? 8B C6 69 C0 F4"
+  .. " 39 00 00 8B B8 I(? ? ? ?)"
+-- PlayerData's main building entries (keep first), as updatePrimaryBuildingPlayerDataReferences reads
+-- them: { building id, ... } each
+game.KEEP = 0x94
+game.ENTRY_SIZE = 0x28
+game.ENTRIES = 20
+game.BUILDING_RECORD = 0x32C
+
 -- The tick's reset of the players' per-tick fields, before the units' update: "push ebx / push ebp /
 -- push esi / xor esi, esi / push edi / mov [ecx + ...], esi (6 times) / lea edx, [ecx + slot 1] /
 -- lea ebp, [esi + 8] / lea ebx, [esi + 1]". Its loop over slots 1-8 (ebp counts down from 8) has
@@ -143,7 +178,8 @@ game.COST_ROW = 20
 local GAIN = "83 EC 0C 53 55 8B 6C 24 18 56 8B 74 24 20 57 56 8B D9 55 89 5C 24 18 E8 ? ? ? ? 8B 7C 24 28"
   .. " 3B C7 0F 8C ? ? ? ? 85 FF 7E ? 56 8B CB E8 ? ? ? ? 83 F8 28 89 44 24 28 75 ? 69 ED 7D 0E 00 00"
   .. " 03 EE 01 3C AD I(? ? ? ?)"
-local GOODS = 0x4D0 -- PlayerData's goods array
+game.GOODS = 0x4D0 -- PlayerData's goods array, an int per resource
+game.GOODS_COUNT = 25
 
 -- processResourceLoss(slot, resource, amount, 0), a thiscall on the building state: takes the amount
 -- from the player's stores of the resource, at most what they hold, and from the goods array; gold
@@ -334,6 +370,45 @@ function game.installLordDeath(b, killers)
     mov edx, ebx
     imul edx, edx, playerSize
   ]], { syncMode = b.syncMode, killers = killers, playerSize = game.PLAYER_SIZE }) })
+end
+
+---The end of a lord's death and the game's change of ownership, as `b.conquest`; an error when not
+---found or when they don't use the same states, players and buildings as `b`.
+function game.bindConquest(b)
+  local site, syncMode, killedBy, state, localSlot = extract(CONQUEST)
+  if syncMode ~= b.syncMode or killedBy ~= b.players + game.LORD_KILLED_BY
+      or localSlot ~= b.lordDeath.localSlot then
+    error("the end of the lord's death doesn't use the players and sync mode of the lord killers", 0)
+  end
+  local destroy = callTarget(site + CONQUEST_DESTROY)
+  local units, buildings, map, entities = at(destroy, DESTROY_HEAD)
+  local change, toUnits, toBuildings, walls, moat, toEntities = extract(CHANGE)
+  if toUnits ~= units or toBuildings ~= buildings or walls ~= map or moat ~= map or toEntities ~= entities then
+    error("the change of ownership doesn't use the states the lord's death clears", 0)
+  end
+  local firstOwner, buildingsSyncMode, keep = at(callTarget(change + CHANGE_BUILDINGS_CALL), CHANGE_BUILDINGS)
+  if firstOwner ~= STATE_TO_OWNER + game.BUILDING_RECORD or buildingsSyncMode ~= b.syncMode
+      or keep ~= b.players + game.KEEP then
+    error("the change of ownership doesn't move the players' buildings and keep entries", 0)
+  end
+  b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state,
+    owners = buildings + STATE_TO_OWNER,
+    change = core.exposeCode(change, 2, CallingConvention.THISCALL) }
+end
+
+---While the byte `active` is set in sync mode 99, calls `conquer` (esi the slot of the dead lord; it
+---keeps every register) before the game destroys that slot's castle.
+function game.installConquest(b, active, conquer)
+  local c = b.conquest
+  core.insertCode(c.site, 5, { core.AssemblyLambda([[
+    cmp byte [active], 0
+    je near native
+    cmp dword [syncMode], 99
+    jne near native
+    call near conquer
+  native:
+    call near destroy
+  ]], { active = active, syncMode = b.syncMode, conquer = conquer, destroy = c.destroy }) })
 end
 
 ---The tick's reset of the Fair's field, checked against the field the popularity update reads; an
@@ -570,7 +645,7 @@ function game.bindPillage(b)
   end
   p.costs = wood
   local gain, goods = extract(GAIN)
-  if goods ~= b.players + GOODS then
+  if goods ~= b.players + game.GOODS then
     error("the resource gain doesn't use the players' goods", 0)
   end
   p.gain = core.exposeCode(gain, 4, CallingConvention.THISCALL)
@@ -581,7 +656,7 @@ end
 ---players' goods, or without the building state of `b.pillage`.
 function game.bindTake(b)
   local loss, goods = extract(LOSS)
-  if goods ~= b.players + GOODS or b.pillage == nil then
+  if goods ~= b.players + game.GOODS or b.pillage == nil then
     error("the resource loss doesn't use the players' goods and the building state", 0)
   end
   local take, state = core.exposeCode(loss, 5, CallingConvention.THISCALL), b.pillage.state
