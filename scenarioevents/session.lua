@@ -26,7 +26,8 @@
 -- own length): it ends on the first day of the month `lasts` months after the visit.
 --
 -- `pillage` pays players for the enemy structures they destroy (pillage.lua). `conquest` gives players
--- the castles of the enemy lords they kill in a skirmish (conquest.lua). `teams` puts the
+-- the castles of the enemy lords they kill in a skirmish (conquest.lua); while it limits buildings,
+-- the game's days are checked. `teams` puts the
 -- players of its colours on its teams (0-8, 0 for none) on the first day, before the lords are out; saves keep
 -- the game's teams.
 
@@ -59,7 +60,7 @@ local state = nil   -- { version, decided, pending, rules, start, ended, fair = 
                     -- fairSeen, fairHere,
                     -- events = { [id] = { [slot or WORLD] = { visits, due, done } } },
                     -- deadlines = { [id] = { [effect] = { [slot or WORLD] = month or GAME } } }, carry,
-                    -- conquests }
+                    -- conquests, conquered }
 local compiled = nil
 local placed = false -- the keeps have sent out their lords
 local reported = {}
@@ -343,10 +344,11 @@ local function setPillage(rules, saved)
   end)
 end
 
----Sets the conquest rule of `rules`, with the counts `saved` of a loaded save.
-local function setConquest(rules, saved)
+---Sets the conquest rule of `rules`, with the counts `saved` and the limits `savedLimits` of a loaded
+---save.
+local function setConquest(rules, saved, savedLimits)
   local rule = type(rules) == "table" and rules.conquest or nil
-  state.conquests = conquest.set(rule, saved, function(where, problem)
+  state.conquests, state.conquered = conquest.set(rule, saved, savedLimits, function(where, problem)
     reportOnce(string.format("%s: %s; ignored", where, problem))
   end)
 end
@@ -515,11 +517,11 @@ function session.restore(saved)
   state.fairSeen = nil
   setKillers(type(state.killers) == "table" and state.killers or nil)
   state.killers = nil
-  setActive(not state.decided or (compiled ~= nil and not state.ended))
   setAsking(not state.decided)
   setEvents(state.decided and state.rules or nil)
   setPillage(state.decided and state.rules or nil, saved.carry)
-  setConquest(state.decided and state.rules or nil, saved.conquests)
+  setConquest(state.decided and state.rules or nil, saved.conquests, saved.conquered)
+  setActive(not state.decided or (not state.ended and (compiled ~= nil or conquest.limited())))
 end
 
 ---The provider's rules for a game of `syncMode`, or nil; false when the provider failed.
@@ -695,8 +697,9 @@ end
 local function check(native)
   local syncMode = core.readInteger(b.syncMode)
   if not state.decided then decide(syncMode) end
+  conquest.update()
   if state.ended or (compiled == nil and native == nil) then
-    setActive(false)
+    setActive(not state.ended and conquest.limited())
     return
   end
   local you = players.localSlot()

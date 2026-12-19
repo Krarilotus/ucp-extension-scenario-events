@@ -132,6 +132,40 @@ game.ENTRY_SIZE = 0x28
 game.ENTRIES = 20
 game.BUILDING_RECORD = 0x32C
 
+-- ClickPlaceBuilding, the command that places a building of the build menu for a player: "movzx edx,
+-- word [tool] / push ecx / mov ecx, [x] / push edx / mov edx, [player] / push eax / push ecx / mov ecx,
+-- tileMap / je / mov edx, [sender] / push edx / call placeBuilding / pop esi / ret". The je reads the
+-- flags of a test before it; the tool is the build menu's button.
+local PLACE = "0F B7 15 ? ? ? ? 51 8B 0D ? ? ? ? 52 8B 15 ? ? ? ? 50 51 B9 I(? ? ? ?) 74 06 8B 15 ? ? ? ? 52"
+  .. " E8 ? ? ? ? 5E C3"
+local PLACE_MAP, PLACE_MAP_SIZE = 0x17, 5
+local PLACE_END = 0x2A
+-- A build menu button: "mov eax, [esp + 4] / push eax / mov ecx, mapState / call isMapperAvailable /
+-- test eax, eax / jne / mov [greyed], 1 / ret". isMapperAvailable(tool), a thiscall on the map's
+-- state, ends with "movsx eax, word [ecx + edx*2 + flags] / ret 4".
+local BUTTON = "8B 44 24 04 50 B9 I(? ? ? ?) E8 ? ? ? ? 85 C0 75 0B C7 05 ? ? ? ? 01 00 00 00 C3"
+local BUTTON_CALL = 0xA
+local TOOL_FLAG = { offset = 0x8D, aob = "0F BF 84 51 I(? ? ? ?) C2 04 00" }
+-- commitBuildingAvailability(), a thiscall on the map's state: sets every tool's flag, then the flags
+-- of each building's tools from its short in the map's building availability ("lea eax, [edx +
+-- availability]"), in the game's order (buildings.lua).
+local COMMIT = "51 8B D1 B8 01 00 01 00 55 57 8D BA I(? ? ? ?) B9 BE 00 00 00 F3 AB"
+local COMMIT_LIST = { offset = 0x58, aob = "8D 82 I(? ? ? ?) 53 33 C9" }
+-- countBuildingsForPlayer(slot, type, 0), a thiscall on the building state: the slot's active buildings
+-- ("cmp word [record + state], 2") of the type, from record 1 ("add ecx, owner of record 1").
+local COUNT = "8B 51 08 33 C0 83 FA 01 7E 4F 53 8B 5C 24 08 55 56 8B 74 24 18 57 8B 7C 24 18 81 C1 I(? ? ? ?)"
+  .. " 83 C2 FF 66 83 79 FA 02"
+-- The skirmish start allows every troop, the European and the mercenary ones in turn: "mov [euro], eax /
+-- mov [mercenary], eax / ...". The barracks and the mercenary post offer a troop while its int is not 0:
+-- 7 each, in the order of their unit types (MapAndTimeState fields).
+local TROOPS = "A3 I(? ? ? ?) A3 I(? ? ? ?)" .. string.rep(" A3 ? ? ? ?", 12) .. " 89 44 24 10"
+local EURO_TROOPS, MERCENARY_TROOPS = 0xD7C, 0x28F8
+-- ProcessRecruitUnit(slot, unit type, ...), cdecl, the recruit command's action: "mov ecx, [esp + 4] /
+-- mov eax, ecx / imul eax, eax, player size / ...".
+local RECRUIT = "8B 4C 24 04 8B C1 69 C0 F4 39 00 00 8B 90 ? ? ? ? 03 90 ? ? ? ? 3B 15 ? ? ? ? 0F 8D"
+local RECRUIT_SIZE = 6
+game.UNIT_TYPES = 128
+
 -- The tick's reset of the players' per-tick fields, before the units' update: "push ebx / push ebp /
 -- push esi / xor esi, esi / push edi / mov [ecx + ...], esi (6 times) / lea edx, [ecx + slot 1] /
 -- lea ebp, [esi + 8] / lea ebx, [esi + 1]". Its loop over slots 1-8 (ebp counts down from 8) has
@@ -421,8 +455,8 @@ function game.bindConquest(b)
   if firstKind ~= entities + ENTITY_KIND then
     error("the flags' colours are not set on the entities the lord's death clears", 0)
   end
-  b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state,
-    owners = buildings + STATE_TO_OWNER, units = units, records = records,
+  b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state, map = map,
+    buildings = buildings, owners = buildings + STATE_TO_OWNER, units = units, records = records,
     change = core.exposeCode(change, 3, CallingConvention.THISCALL),
     flagColours = core.exposeCode(flagColours, 0, CallingConvention.CDECL) }
 end
@@ -440,6 +474,76 @@ function game.installConquest(b, active, conquer)
   native:
     call near destroy
   ]], { active = active, syncMode = b.syncMode, conquer = conquer, destroy = c.destroy }) })
+end
+
+---The place command, the build menu's tools and the map's building availability, as `b.limits`;
+---an error when not found or not using the states of `b.conquest`.
+function game.bindBuildingLimits(b)
+  local site, map = extract(PLACE)
+  local button, mapState = extract(BUTTON)
+  local available = callTarget(button + BUTTON_CALL)
+  local flags = at(available + TOOL_FLAG.offset, TOOL_FLAG.aob)
+  local commit, committed = extract(COMMIT)
+  local list = at(commit + COMMIT_LIST.offset, COMMIT_LIST.aob)
+  local count, firstOwner = extract(COUNT)
+  if map ~= b.conquest.map or committed ~= flags or firstOwner ~= STATE_TO_OWNER + game.BUILDING_RECORD then
+    error("the place command, the build menu and the building count don't use the conquest's states", 0)
+  end
+  b.limits = { site = site + PLACE_MAP, skip = site + PLACE_END, map = map, mapState = mapState,
+    available = available, list = mapState + list,
+    commit = core.exposeCode(commit, 1, CallingConvention.THISCALL),
+    count = core.exposeCode(count, 4, CallingConvention.THISCALL) }
+end
+
+---While the byte `active` is set, the place command calls `refresh` (it keeps every register) and then
+---places only a building whose build menu tool is available.
+function game.installBuildingLimits(b, active, refresh)
+  local l = b.limits
+  core.insertCode(l.site, PLACE_MAP_SIZE, { core.AssemblyLambda([[
+    pushfd
+    cmp byte [active], 0
+    je near native
+    call near refresh
+    push dword [esp + 0xC]
+    mov ecx, mapState
+    call near available
+    test eax, eax
+    jne near native
+    popfd
+    add esp, 0x14
+    jmp near skip
+  native:
+    popfd
+    mov ecx, map
+  ]], { active = active, refresh = refresh, mapState = l.mapState, available = l.available,
+    skip = l.skip, map = l.map }) })
+end
+
+---The barracks' and the mercenary post's troops, the recruit command and the AI characters'
+---settings, as `b.recruits`; an error when not found or not in the map's state of `b`.
+function game.bindRecruits(b)
+  local _, euro, mercenary = extract(TROOPS)
+  if euro ~= b.mapAndTime + EURO_TROOPS or mercenary ~= b.mapAndTime + MERCENARY_TROOPS then
+    error("the troops the barracks offer are not in the map's state", 0)
+  end
+  local _, aiState = extract(AI_ATTACK_SPAWN)
+  b.recruits = { euro = euro, mercenary = mercenary, recruit = core.AOBScan(RECRUIT), ai = aiState }
+end
+
+---While the byte `active` is set, the recruit command recruits no unit whose type has a byte other than
+---0 in `forbidden` (game.UNIT_TYPES bytes).
+function game.installRecruits(b, active, forbidden)
+  core.insertCode(b.recruits.recruit, RECRUIT_SIZE, { core.AssemblyLambda([[
+    cmp byte [active], 0
+    je near native
+    mov eax, dword [esp + 8]
+    cmp eax, types
+    jae near native
+    cmp byte [eax + forbidden], 0
+    je near native
+    ret
+  native:
+  ]], { active = active, types = game.UNIT_TYPES, forbidden = forbidden }) }, nil, "after")
 end
 
 ---The tick's reset of the Fair's field, checked against the field the popularity update reads; an

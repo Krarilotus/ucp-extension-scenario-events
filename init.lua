@@ -34,6 +34,9 @@ local function enable(config)
     fairSeen = core.allocate(players.MAX, true),
     pillage = core.allocate(1, true),
     conquest = core.allocate(1, true),
+    recruits = core.allocate(1, true),
+    forbidden = core.allocate(game.UNIT_TYPES, true),
+    places = core.allocate(1, true),
     invasionOwner = core.allocate(4, true),
     killers = core.allocate(4 * (players.MAX + 1), true),
   }
@@ -97,7 +100,19 @@ local function enable(config)
     game.bindConquest(bindings)
     game.installConquest(bindings, flags.conquest, utils.createLuaFunctionWrapper(conquest.conquer))
   end) then
-    conquest.bind(bindings, flags.conquest)
+    if not apply("Conquest recruits", function()
+      game.bindRecruits(bindings)
+      game.installRecruits(bindings, flags.recruits, flags.forbidden)
+    end) then
+      bindings.recruits = nil
+    end
+    if not apply("Conquest building limits", function()
+      game.bindBuildingLimits(bindings)
+      game.installBuildingLimits(bindings, flags.places, utils.createLuaFunctionWrapper(conquest.placing))
+    end) then
+      bindings.limits = nil
+    end
+    conquest.bind(bindings, flags)
   end
   apply("Taking goods", game.bindTake, bindings)
   apply("Event messages", game.bindMessage, bindings)

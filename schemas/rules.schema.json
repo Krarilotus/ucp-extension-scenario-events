@@ -159,6 +159,103 @@
           "description": "How many castles each of them can conquer, 1 when left out.",
           "type": "integer",
           "minimum": 1
+        },
+        "recruit": {
+          "description": "lord: from your first conquest on, you recruit only the troops the lords you conquered recruit in their AI character's settings, and recruit_extra; of the troops the map offers.",
+          "enum": [
+            "lord"
+          ]
+        },
+        "recruit_extra": {
+          "description": "With recruit lord: troops you can recruit too.",
+          "type": "array",
+          "items": {
+            "enum": [
+              "archers",
+              "crossbowmen",
+              "spearmen",
+              "pikemen",
+              "macemen",
+              "swordsmen",
+              "knights",
+              "arabian_bows",
+              "slaves",
+              "slingers",
+              "assassins",
+              "horse_archers",
+              "arabian_swordsmen",
+              "fire_throwers",
+              "tunnelers",
+              "laddermen",
+              "engineers",
+              "monks"
+            ]
+          }
+        },
+        "building_limits": {
+          "description": "From your first conquest on, you own at most as many buildings of each kind as you owned after it, plus building_extra; destroyed ones can be built again. Walls are not limited.",
+          "type": "boolean"
+        },
+        "building_extra": {
+          "description": "With building_limits: buildings of a kind you can own beyond the limit.",
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "hovel",
+              "woodcutters_hut",
+              "iron_mine",
+              "pitch_rig",
+              "hunters_post",
+              "mercenary_post",
+              "barracks",
+              "stockpile",
+              "armory",
+              "fletchers_workshop",
+              "blacksmiths_workshop",
+              "poleturners_workshop",
+              "armorers_workshop",
+              "tanners_workshop",
+              "bakery",
+              "brewery",
+              "granary",
+              "quarry",
+              "inn",
+              "apothecary",
+              "engineers_guild",
+              "tunnelers_guild",
+              "marketplace",
+              "well",
+              "oil_smelter",
+              "wheat_farm",
+              "hops_farm",
+              "apple_orchard",
+              "dairy_farm",
+              "mill",
+              "stables",
+              "chapel",
+              "church",
+              "cathedral",
+              "large_stone_gatehouse",
+              "small_stone_gatehouse",
+              "small_wooden_gatehouse",
+              "drawbridge",
+              "killing_pits",
+              "pitch_ditch",
+              "water_pot",
+              "lookout_tower",
+              "perimeter_turret",
+              "defense_turret",
+              "square_tower",
+              "round_tower",
+              "caged_war_dogs",
+              "good_things",
+              "bad_things"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       },
       "additionalProperties": false
