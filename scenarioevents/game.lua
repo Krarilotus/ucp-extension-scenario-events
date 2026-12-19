@@ -110,12 +110,11 @@ local CHANGE_BUILDINGS = "8B 54 24 08 55 56 8B 74 24 0C 57 33 ED 8D 81 I(? ? ? ?
 local KILL_UNITS = "56 BE 01 00 00 00 39 31 8B D6 7E ? 55 57 8B 7C 24 10 8D 81 I(? ? ? ?) EB"
 local KILL_UNITS_CALL = 0xB
 local UNIT_STALKED = 0x32C
--- The move order's check of each unit of the group: "cmp word [eax + goToRallyPoint], 0 / mov word [eax +
--- held], 0 / jne held / cmp word [eax + selectable], 0 / jne": a unit with goToRallyPoint set stays out
--- of the move. A unit gets it as it becomes active and clears it in its first state; an AI's orders
--- replace that state, so the AI's troops keep it.
-local MOVE_CHECK = "66 83 B8 I(? ? ? ?) 00 66 C7 80 ? ? ? ? 00 00 75 0A 66 83 B8 ? ? ? ? 00 75 0B"
-game.UNIT_RALLY = 0xB0
+-- The AI's release of a tribe before it orders it: "mov word [eax + held], 0" for each active unit. Only
+-- the AI's own orders set held; a player's move order leaves out units with held set and never clears it.
+local RELEASE = "E8 ? ? ? ? 69 C0 90 04 00 00 83 C6 01 66 83 B8 ? ? ? ? 02 75 13 66 83 B8 ? ? ? ? 00 75 09"
+  .. " 66 C7 80 I(? ? ? ?) 00 00 0F BF 4D 00 3B F1 7C C9"
+game.UNIT_HELD = 0x42C
 -- SetFlagEntityColor(), cdecl: each active flag entity (kinds 10-13) gets its owner as its colour, "mov
 -- ecx, kind of entity 1 / ... / movsx eax, word [ecx + 2] / mov [ecx - 0x22], eax". The change of
 -- ownership gives flags their new owner and leaves their colour.
@@ -411,9 +410,9 @@ function game.bindConquest(b)
   end
   local records = b.lordDeath.owner - game.UNIT_OWNER
   local firstUnit = at(callTarget(destroy + KILL_UNITS_CALL), KILL_UNITS)
-  local _, rally = extract(MOVE_CHECK)
-  if firstUnit ~= records - units + game.UNIT_SIZE + UNIT_STALKED or rally ~= records + game.UNIT_RALLY then
-    error("the units the lord's death clears are not those the lord's death and the move order read", 0)
+  local _, held = extract(RELEASE)
+  if firstUnit ~= records - units + game.UNIT_SIZE + UNIT_STALKED or held ~= records + game.UNIT_HELD then
+    error("the units the lord's death clears are not those the lord's death and the AI's release read", 0)
   end
   local flagColours, firstKind = extract(FLAG_COLOURS)
   if firstKind ~= entities + ENTITY_KIND then
