@@ -38,6 +38,8 @@ With `conquest` in its rules, a player who kills an enemy lord in a skirmish tak
 
 `"teams": { "green": 2 }` puts players on other teams on the game's first day. Another extension can ask whether a condition holds now (`holds`).
 
+In the map editor the game's end check stays off, so a map saved from a skirmish shows no Victory or Defeat there.
+
 The rules and their state are kept in saves and replays through Map Extensions. Maps and saves still open without this module; their rules are then not active.
 
 The format is described in [schemas/rules.schema.json](schemas/rules.schema.json).

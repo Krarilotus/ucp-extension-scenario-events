@@ -36,9 +36,12 @@ local END_STATE_SIZE = 6
 -- In skirmishEnd, after "cmp [gameMode], ebx / je return / cmp [gameOver], ebx / jne return": with
 -- the win flag set it clears it, sets every slot's end state and clears every winner word, then
 -- "mov eax, [localSlot] / push esi / push 0x10 / mov word [eax*2 + winners], si" makes the local
--- slot the winner.
+-- slot the winner. The game mode test ("cmp [gameMode], ebx / je return") lets every game mode but
+-- the campaign through, the editor too.
 local WIN_FLAG = "39 1D I(? ? ? ?) 74 ? 89 1D ? ? ? ? B9 I(? ? ? ?) B8 I(? ? ? ?) 90 66 89 18"
-local WIN_FLAG_GUARDS = { offset = -0x18, aob = "39 1D ? ? ? ? 0F 84 ? ? ? ? 39 1D I(? ? ? ?) 0F 85" }
+local WIN_FLAG_GUARDS = { offset = -0x18, size = 12,
+  aob = "39 1D I(? ? ? ?) 0F 84 I(? ? ? ?) 39 1D I(? ? ? ?) 0F 85" }
+local GAME_MODE_EDITOR = 1
 local WINNER_WRITE = { offset = 0x48, aob = "A1 I(? ? ? ?) 56 6A 10 66 89 34 45 I(? ? ? ?)", write = 8 }
 local WINNER_SIZE = 8
 
@@ -483,7 +486,8 @@ end
 ---skirmishEnd's winner write; an error when not found or not matching `b`.
 function game.bindWinners(b)
   local site, flag, firstEndState, secondWinner = extract(WIN_FLAG)
-  local gameOver = at(site + WIN_FLAG_GUARDS.offset, WIN_FLAG_GUARDS.aob)
+  local guards = site + WIN_FLAG_GUARDS.offset
+  local gameMode, skip, gameOver = at(guards, WIN_FLAG_GUARDS.aob)
   local localSlot, winners = at(site + WINNER_WRITE.offset, WINNER_WRITE.aob)
   if flag ~= b.winNow or firstEndState ~= b.players + game.PLAYER_SIZE + game.END_STATE
       or secondWinner ~= winners + 2 then
@@ -491,6 +495,17 @@ function game.bindWinners(b)
   end
   b.gameOver, b.localSlot, b.winners = gameOver, localSlot, winners
   b.winnerWrite = site + WINNER_WRITE.offset + WINNER_WRITE.write
+  b.endGuard = { site = guards, gameMode = gameMode,
+    skip = (guards + WIN_FLAG_GUARDS.size + skip) & 0xFFFFFFFF }
+end
+
+---skirmishEnd returns in the editor as in the campaign, so a map's players never win or lose there.
+function game.installEditorEnd(b)
+  local g = b.endGuard
+  core.insertCode(g.site, WIN_FLAG_GUARDS.size, { core.AssemblyLambda([[
+    cmp dword [gameMode], editor
+    jbe near skip
+  ]], { gameMode = g.gameMode, editor = GAME_MODE_EDITOR, skip = g.skip }) })
 end
 
 ---The quit dialog's branch after a scenario's win; an error when not found.
