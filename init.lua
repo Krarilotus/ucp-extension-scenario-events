@@ -49,6 +49,10 @@ local function enable(config)
     game.installFair(bindings, flags.fairKept, flags.fairSeen)
   end)
   local winnersBound = apply("Custom win and lose", game.bindWinners, bindings)
+  apply("No game end in the map editor", function()
+    if not winnersBound then error("the skirmish end is not found", 0) end
+    game.installEditorEnd(bindings)
+  end)
   bindings.winnersInstalled = winnersBound and apply("Custom win and lose in skirmish",
     game.installWinners, bindings, flags.ended, flags.words)
   bindings.endStateInstalled = winnersBound and apply("Custom win and lose in scenarios",
