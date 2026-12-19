@@ -147,6 +147,22 @@
       ],
       "additionalProperties": false
     },
+    "conquest": {
+      "description": "When one of the players kills the lord of an enemy player in a skirmish, that lord's castle becomes theirs instead of crumbling: its finished buildings, walls, units (the lady and the jester leave) and the goods and gold of its stores. Their own keep, campfire, stockpile, granary and other main buildings stay theirs; where they have none, the conquered one takes its place. A conqueror with a keep doesn't get the dead lord's keep: it crumbles. The dead lord counts as defeated. Later kills, after castles conquests, end as in the game. Single player only.",
+      "type": "object",
+      "properties": {
+        "players": {
+          "description": "Who can conquer; you when left out.",
+          "$ref": "#/definitions/players"
+        },
+        "castles": {
+          "description": "How many castles each of them can conquer, 1 when left out.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "teams": {
       "description": "Puts players on other teams on the game's first day, before the lords are out: a colour and its team, 0 for none. Saves keep the game's teams.",
       "type": "object",
