@@ -132,14 +132,13 @@ game.ENTRY_SIZE = 0x28
 game.ENTRIES = 20
 game.BUILDING_RECORD = 0x32C
 
--- ClickPlaceBuilding, the command that places a building of the build menu for a player: "movzx edx,
--- word [tool] / push ecx / mov ecx, [x] / push edx / mov edx, [player] / push eax / push ecx / mov ecx,
--- tileMap / je / mov edx, [sender] / push edx / call placeBuilding / pop esi / ret". The je reads the
--- flags of a test before it; the tool is the build menu's button.
-local PLACE = "0F B7 15 ? ? ? ? 51 8B 0D ? ? ? ? 52 8B 15 ? ? ? ? 50 51 B9 I(? ? ? ?) 74 06 8B 15 ? ? ? ? 52"
-  .. " E8 ? ? ? ? 5E C3"
-local PLACE_MAP, PLACE_MAP_SIZE = 0x17, 5
-local PLACE_END = 0x2A
+-- ClickPlaceBuilding, the command that places a building of the build menu for a player, once it has
+-- read its parameters (esi 0): "cmp [syncMode], esi / je place / mov eax, [sender] / mov ecx, [tool] /
+-- push esi / push eax / push ecx / mov ecx, ... / call checkRequiredResourcesForBuildingOrPlanToBuy /
+-- test eax, eax / je return". The tool is the build menu's button; at return, "pop esi / ret".
+local PLACE = "39 35 I(? ? ? ?) 74 1C A1 ? ? ? ? 8B 0D I(? ? ? ?) 56 50 51 B9 ? ? ? ? E8 ? ? ? ? 85 C0 74 ?"
+local PLACE_SIZE = 6
+local PLACE_RETURN = 0x24
 -- A build menu button: "mov eax, [esp + 4] / push eax / mov ecx, mapState / call isMapperAvailable /
 -- test eax, eax / jne / mov [greyed], 1 / ret". isMapperAvailable(tool), a thiscall on the map's
 -- state, ends with "movsx eax, word [ecx + edx*2 + flags] / ret 4".
@@ -455,8 +454,7 @@ function game.bindConquest(b)
   if firstKind ~= entities + ENTITY_KIND then
     error("the flags' colours are not set on the entities the lord's death clears", 0)
   end
-  b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state, map = map,
-    buildings = buildings, owners = buildings + STATE_TO_OWNER, units = units, records = records,
+  b.conquest = { site = site + CONQUEST_DESTROY, destroy = destroy, state = state, buildings = buildings, owners = buildings + STATE_TO_OWNER, units = units, records = records,
     change = core.exposeCode(change, 3, CallingConvention.THISCALL),
     flagColours = core.exposeCode(flagColours, 0, CallingConvention.CDECL) }
 end
@@ -479,18 +477,18 @@ end
 ---The place command, the build menu's tools and the map's building availability, as `b.limits`;
 ---an error when not found or not using the states of `b.conquest`.
 function game.bindBuildingLimits(b)
-  local site, map = extract(PLACE)
+  local site, syncMode, tool = extract(PLACE)
   local button, mapState = extract(BUTTON)
   local available = callTarget(button + BUTTON_CALL)
   local flags = at(available + TOOL_FLAG.offset, TOOL_FLAG.aob)
   local commit, committed = extract(COMMIT)
   local list = at(commit + COMMIT_LIST.offset, COMMIT_LIST.aob)
   local count, firstOwner = extract(COUNT)
-  if map ~= b.conquest.map or committed ~= flags or firstOwner ~= STATE_TO_OWNER + game.BUILDING_RECORD then
+  if syncMode ~= b.syncMode or committed ~= flags or firstOwner ~= STATE_TO_OWNER + game.BUILDING_RECORD then
     error("the place command, the build menu and the building count don't use the conquest's states", 0)
   end
-  b.limits = { site = site + PLACE_MAP, skip = site + PLACE_END, map = map, mapState = mapState,
-    available = available, list = mapState + list,
+  b.limits = { site = site, tool = tool, skip = site + PLACE_RETURN + core.readByte(site + PLACE_RETURN - 1),
+    mapState = mapState, available = available, list = mapState + list,
     commit = core.exposeCode(commit, 1, CallingConvention.THISCALL),
     count = core.exposeCode(count, 4, CallingConvention.THISCALL) }
 end
@@ -499,24 +497,20 @@ end
 ---places only a building whose build menu tool is available.
 function game.installBuildingLimits(b, active, refresh)
   local l = b.limits
-  core.insertCode(l.site, PLACE_MAP_SIZE, { core.AssemblyLambda([[
-    pushfd
+  core.insertCode(l.site, PLACE_SIZE, { core.AssemblyLambda([[
     cmp byte [active], 0
     je near native
     call near refresh
-    push dword [esp + 0xC]
+    movzx eax, word [tool]
+    push eax
     mov ecx, mapState
     call near available
     test eax, eax
-    jne near native
-    popfd
-    add esp, 0x14
-    jmp near skip
+    je near skip
   native:
-    popfd
-    mov ecx, map
-  ]], { active = active, refresh = refresh, mapState = l.mapState, available = l.available,
-    skip = l.skip, map = l.map }) })
+    cmp dword [syncMode], esi
+  ]], { active = active, refresh = refresh, tool = l.tool, mapState = l.mapState, available = l.available,
+    skip = l.skip, syncMode = b.syncMode }) })
 end
 
 ---The barracks' and the mercenary post's troops, the recruit command and the AI characters'
